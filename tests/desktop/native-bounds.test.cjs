@@ -1,0 +1,5 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),Bounds=require('../../build/app/desktop/native-bounds.cjs');
+test('scaled-monitor rounding cannot accumulate across repeated desktop restoration',()=>{const saved={x:2560,y:359,width:573,height:45};let restored={...saved};for(let i=0;i<1000;i++){const native={...restored,width:restored.width+(i%2?1:-1),height:restored.height+(i%2?-1:1)};restored=Bounds.restore(native,saved);}assert.deepEqual(restored,saved);});
+test('real moves and size changes remain distinguishable from one-DIP rounding',()=>{const saved={x:-1920,y:10,width:48,height:564};assert.equal(Bounds.near({...saved,width:50},saved),false);assert.equal(Bounds.near({...saved,x:-1000},saved),false);assert.deepEqual(Bounds.restore({...saved,height:700},saved),{...saved,height:700});});
+test('missing or invalid saved bounds do not invent a rectangle',()=>{const actual={x:1,y:2,width:500,height:48};assert.equal(Bounds.near(actual,null),false);assert.equal(Bounds.near(actual,{...actual,width:NaN}),false);assert.deepEqual(Bounds.restore(actual,null),actual);});

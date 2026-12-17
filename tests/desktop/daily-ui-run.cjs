@@ -1,0 +1,20 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {spawnSync}=require('node:child_process');
+const [mode='all',scale='1',dir='build/app']=process.argv.slice(2);
+if(!['all','orbit','duet','inline','welcome','live','journey','keys','studies','access','recorder'].includes(mode)||!['1','1.25','1.5','2'].includes(scale))throw Error('Use node daily-ui-run.cjs [all|orbit|duet|welcome|live|journey|recorder] [1|1.25|1.5|2] [runtime root]');
+
+const electron=process.env.PACER_QA_ELECTRON||require('electron');
+const temp=fs.realpathSync.native(os.tmpdir());
+const profile=fs.mkdtempSync(path.join(temp,'Pacer-daily-'));
+const out=path.join(__dirname,'../../artifacts/desktop',mode+'-'+scale);
+fs.mkdirSync(out,{recursive:true});
+const proof=path.join(profile,'completed.txt');
+const env={...process.env,QA_RESULT:proof,QA_DIR:out,QA_ROOT:path.resolve(dir),QA_MODE:mode};
+delete env.ELECTRON_RUN_AS_NODE;
+const child=spawnSync(electron,['--user-data-dir='+profile,'--force-device-scale-factor='+scale,path.join(__dirname,mode==='keys'?'../windows/shortcut-native-qa.cjs':mode==='studies'?'daily-ui-studies.cjs':'daily-ui-electron.cjs')],{env,windowsHide:true,stdio:'inherit',timeout:1000*120});
+const passed=fs.existsSync(proof);
+if(path.dirname(fs.realpathSync.native(profile))===temp&&/^Pacer-daily-[a-zA-Z0-9]{6}$/.test(path.basename(profile)))fs.rmSync(profile,{recursive:true,maxRetries:5});
+if(child.error)throw child.error;
+if(child.status===0&&!passed)throw Error('Electron closed before completing all checks.');
+process.exitCode=child.status??1;

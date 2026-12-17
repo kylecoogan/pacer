@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary
+# Hash-verified upstream notices must retain their original bytes.
+**/LICENSE-v24.19.0 -text

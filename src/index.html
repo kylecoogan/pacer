@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>Pacer Preview</title>
+  <link rel="stylesheet" href="strip/compact.css">
+  <link rel="stylesheet" href="strip/popup.css">
+  <link rel="stylesheet" href="strip/usage-guide.css">
+  <script defer src="usage/display-state.js"></script>
+  <script defer src="usage/format.cjs"></script>
+  <script defer src="usage/manual-resets.js"></script>
+  <script defer src="usage/reading-history.js"></script>
+  <script defer src="usage/dashboard-state.js"></script>
+  <script defer src="pace/active-time.js"></script>
+  <script defer src="pace/weekday-weights.js"></script>
+  <script defer src="pace/wake-days.js"></script>
+  <script defer src="pace/weekly-series.js"></script>
+  <script defer src="strip/usage-guide.js"></script>
+  <script defer src="strip/popup-insights.js"></script>
+  <script defer src="strip/check-controls.js"></script>
+  <script defer src="strip/popup-renderer.js"></script>
+  <script defer src="strip/renderer.js"></script>
+</head>
+<body>
+<svg class="provider-marks" width="0" height="0" aria-hidden="true">
+  <symbol id="mark-codex" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="4" width="24" height="20" rx="6"/><path d="m8 10 4 4-4 4m7 0h5"/>
+  </symbol>
+  <symbol id="mark-claude" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+    <path d="M14 2v24M8.8 3.2l10.4 21.6M4.6 6.5l18.8 15M2.3 11.3l23.4 5.4M2.3 16.7l23.4-5.4M4.6 21.5l18.8-15M8.8 24.8 19.2 3.2"/>
+  </symbol>
+  <symbol id="mark-gemini" viewBox="0 0 28 28" fill="currentColor">
+    <path d="M14 0Q15 13 28 14Q15 15 14 28Q13 15 0 14Q13 13 14 0"/>
+  </symbol>
+</svg>
+<header class="window-tools"><div class="grip" aria-hidden="true"><span>&#8942;</span><span class="app-label">Pacer</span></div>
+
+  <div class="controls">
+    <button id="strip-refresh" title="Refresh all selected providers" type="button" aria-label="Refresh all providers"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M16 8a6.5 6.5 0 1 0-.5 5M16 3v5h-5"/></svg></button>
+    <button id="open-dashboard" title="Open fullscreen dashboard" aria-label="Open fullscreen dashboard"><svg viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg><span>Dashboard</span></button>
+    <button id="phone" title="Mobile view" aria-label="Mobile View / QR code"><svg viewBox="0 0 20 20"><rect x="5" y="2" width="10" height="16" rx="2"/><path d="M9 15h2"/></svg></button>
+    <button id="orientation" aria-label="Toggle horizontal or vertical layout" aria-pressed="false"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="5" height="14" rx="1"/><path d="M11 5h6M11 10h6M11 15h6"/></svg></button>
+    <button id="pin" title="Keep above other windows" aria-label="Toggle always on top"><svg viewBox="0 0 20 20"><path d="M6 3h8l-2 5 3 3H5l3-3zM10 11v6"/></svg></button>
+    <button id="menu" title="More options" aria-label="Strip options"><span>&#8943;</span></button>
+    <button id="close" title="Hide strip" aria-label="Hide strip"><span>&#215;</span></button>
+  </div>
+</header>
+<main class="readings" aria-label="Usage readings"></main>
+<template id="strip-provider">
+  <section class="pane">
+    <div class="brand">
+      <div class="brand-name">
+        <svg class="provider-mark" aria-hidden="true"><use></use></svg>
+        <span class="provider-name"></span>
+      </div>
+      <span class="manual-reset-compact"><span class="manual-reset-label">Resets</span><b class="manual-reset-value">?</b></span>
+    </div>
+    <span class="refresh-age"></span>
+    <button type="button" class="pane-open">
+      <span class="balance">
+        <span class="number"><strong class="value">-</strong><span class="unit"></span></span>
+        <span class="field-label">Left today</span>
+      </span>
+      <span class="week"><strong class="week-value">-</strong><span class="field-label">Week left</span></span>
+    </button>
+    <div class="used"><span class="used-value">-</span><span class="used-unit"></span><span class="field-label">Used today</span></div>
+    <div class="reset"><span class="reset-label">Wake-days</span><span class="countdown">-</span></div>
+    <div class="session"><strong class="session-value">-</strong><span class="field-label">5h left</span></div>
+    <div class="session-reset"><strong class="session-countdown">-</strong><span class="field-label">5h reset</span></div>
+  </section>
+</template>
+<section id="full-dashboard" class="dashboard-root" hidden aria-label="Full budget dashboard"><header class="dashboard-titlebar"><div><p class="dash-eyebrow">PACER</p><h1><span>Usage </span>details</h1><p id="dash-behavior">Move away to close details</p></div><nav aria-label="Dashboard controls">
+    <button class="dash-button secondary" id="dash-phone" aria-label="Mobile view"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="5" y="2" width="10" height="16" rx="2"/><path d="M9 15h2"/></svg><span>Mobile view</span></button>
+    <button type="button" class="dash-button secondary" id="dash-refresh" aria-label="Refresh all providers"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M16 8a6.5 6.5 0 1 0-.5 5M16 3v5h-5"/></svg><span>Refresh</span></button>
+    <button class="dash-button secondary" id="dash-keep" aria-pressed="false" aria-label="Keep open"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M6 3h8l-2 5 3 3H5l3-3zM10 11v6"/></svg><span>Keep open</span></button>
+    <button class="dash-button secondary" id="dash-pin" aria-pressed="false">Above apps</button>
+    <button class="dash-button secondary" id="dash-fullscreen" aria-label="Fullscreen"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M3 8V3h5m4 0h5v5m0 4v5h-5m-4 0H3v-5"/></svg><span>Fullscreen</span></button>
+    <button class="dash-button secondary" id="dash-options" aria-label="Options"><svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="4" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="16" cy="10" r="1"/></svg><span>Options</span></button>
+    <button class="dash-button" id="dash-back" aria-label="Close details"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5 5 15"/></svg><span>Close details</span></button></nav>
+  </header>
+  <div class="provider-switch" role="tablist" aria-label="Provider">
+    <button id="tab-Codex" data-provider-tab="Codex" role="tab" aria-selected="true" aria-controls="explain-Codex">Codex</button>
+    <button id="tab-Claude" data-provider-tab="Claude" role="tab" aria-selected="false" aria-controls="explain-Claude">Claude</button>
+    <button id="tab-Gemini" data-provider-tab="Gemini" role="tab" aria-selected="false" aria-controls="explain-Gemini">Gemini</button></div>
+  <main id="dashboard-providers" class="dashboard-providers" aria-label="Provider budget details"></main>
+  <footer class="dashboard-footer"><b>1 budget point</b> moves a quota meter from 50% to 49%.</footer>
+</section>
+</body>
+</html>

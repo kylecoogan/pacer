@@ -1,0 +1,64 @@
+.pairing{padding:20px clamp(19px,5vw,38px);max-width:680px;margin:auto;font-size:15px}
+.pairing header{padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:24px}
+.pairing header span,.pairing p,.pairing small{color:var(--mut)}
+.pairing h1{font-size:clamp(24px,5vw,34px);line-height:1.13;margin-bottom:10px}
+.pairing p{line-height:1.48;text-wrap:pretty}
+.pairing fieldset{border:none;margin:19px 0 12px;padding:0;min-width:0}
+.pairing legend,.pairing h2{font-weight:660;font-size:1.1em;letter-spacing:-.02em;margin:0 0 8px;padding:0}
+.connection-choice{display:grid;grid-template-columns:24px minmax(0,1fr) 22px;align-items:start;gap:13px;padding:13px 0;border-top:1px solid var(--line);cursor:pointer}
+.connection-choice:last-child{border-bottom:1px solid var(--line)}
+.connection-choice:hover{background:var(--card)}
+.connection-choice b{display:block;font-size:1.08em;font-weight:650}
+.connection-choice small,.device-row small{display:block;font-size:.94em;line-height:1.42;margin-top:3px}
+.connection-choice svg,.device-row svg{height:21px;width:21px;margin-top:2px}
+.connection-choice input{accent-color:var(--blue);width:18px;height:18px;margin:3px}
+.connection-choice:has(:checked) :is(svg,b){color:var(--blue)}
+.pairing button{font-size:.98em;min-height:42px;padding:7px 12px}
+.pairing .primary{background:var(--blue);width:100%;margin-top:16px}
+.pairing #close{color:var(--mut);display:flex;margin:8px auto 0}
+.pairing .connection-hint{font-size:.92em}
+.address{display:grid;gap:8px}
+.address select{background:var(--card);border:1px solid var(--line);padding:8px;border-radius:9px;width:100%}
+.share-active{text-align:center}
+.badge,.pair-actions,.qr-body,.working{display:flex;align-items:center;justify-content:center;gap:10px}
+.badge{color:var(--ok);margin-bottom:12px;font-weight:600}
+.working{min-height:300px;flex-direction:column}
+.working svg{width:35px;height:35px}
+.qr-body{flex-direction:column;margin:17px 0 8px;gap:6px}
+.qr-body img{display:block;width:min(270px,38vh,100%);height:auto;background:white;border-radius:9px}
+.qr-body>p{font-size:.94em}
+.pairing .text-link{color:var(--blue);min-height:33px}
+.manual-join{margin:4px 0;padding:8px 12px;background:var(--card);border-radius:9px}
+.manual-join strong,.mobile-url{color:var(--text);overflow-wrap:anywhere;user-select:all}
+.mobile-url{font-weight:600;margin:16px 0}
+#manual-code{display:block;margin-top:6px;font-size:1.25em;user-select:all}
+.pair-actions{margin:8px 0 15px;flex-wrap:wrap}
+#status:not(:empty){padding:12px 0;color:var(--warning)}
+.saved-devices{border-top:1px solid var(--line);margin-top:19px;padding-top:14px}
+#devices{list-style:none;padding:0}
+#devices .line{justify-content:start;gap:14px}
+#devices button{margin-left:auto;color:var(--mut)}
+#devices #confirm-forget{color:var(--error)}
+@media(max-height:740px){
+ .pairing{padding-block:14px;font-size:14px}
+ .pairing header{margin-bottom:16px;padding-bottom:12px}
+ .connection-choice{padding-block:9px}
+ .qr-body img{max-width:205px}
+ .pairing fieldset{margin:13px 0}
+ .pair-actions{margin:3px 0 10px}
+}
+
+.pair-match{font-size:.92em;margin-bottom:5px}
+#devices li{padding:13px 0}
+#devices li+li{border-top:1px solid var(--line)}
+#devices .device-row{gap:10px;align-items:flex-start;flex-wrap:wrap}
+#devices .device-actions{display:flex;align-self:center;align-items:center;margin-left:auto;gap:4px}
+#devices .device-actions button{padding-inline:9px}
+.pair-code{font-family:ui-monospace,Consolas,monospace;letter-spacing:.055em}
+#devices .access-level{font-weight:610}
+#devices .access-level[data-enabled=true]{color:var(--ok)}
+#devices .grant,#devices .revoke-control{color:var(--blue);border-color:var(--line)}
+#devices .confirmation{padding:14px 0 0 31px}
+#devices .confirmation p{margin:6px 0 8px;line-height:1.5}
+#devices .confirmation .wifi-caution{color:var(--warning)}
+#devices .confirmation #confirm-control{width:auto;color:var(--paper);margin:5px 8px 0 0}

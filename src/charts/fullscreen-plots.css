@@ -1,0 +1,81 @@
+/* Both cards share every row, including both plots and Claude's extra metrics. */
+:root{--body:clamp(18px,1.85vmin,26px);--small:clamp(16px,1.6vmin,22px);--space:clamp(10px,1.4vmin,22px)}
+#fullscreen-cards{grid-template-rows:auto auto auto auto auto auto minmax(90px,1fr) auto auto auto minmax(90px,1fr) auto auto;row-gap:2px}
+.screen-card{display:grid;grid-template-rows:subgrid;grid-row:1/span 13;padding:clamp(12px,1.5vmin,22px);border-top-width:8px}
+.card-heading{grid-row:1}.today-plan{grid-row:2}.week-plan{grid-row:3}.weekly-graph{grid-row:4/span 6}.allowance-graph{grid-row:10/span 3}.provider-details{grid-row:13}
+.card-heading h2{font-size:clamp(32px,3.4vmin,48px)}.card-meta .freshness,.manual-reset-meta{font-size:var(--small)}
+.check-now{font-size:16px;min-height:30px;padding:.25em .55em}.check-result{font-size:15px}
+.today-plan{padding:6px 0;gap:1px 12px}.today-plan h3{font-size:clamp(21px,2.3vmin,32px);margin:0 0 3px}.hero-number{font-size:clamp(70px,7.8vmin,112px)}
+.today-plan p{font-size:var(--body)}.today-plan .baseline-note{font-size:var(--small)}
+.week-plan{padding:4px 0;column-gap:20px}.week-plan strong,.week-plan .week-reset b{font-size:clamp(34px,3.6vmin,52px)}.week-plan .week-reset-time{font-size:var(--small)}.quota-bar{height:6px;margin:1px 0}
+.weekly-graph,.allowance-graph{display:grid;grid-template-rows:subgrid;min-height:0;gap:2px;padding:0}
+.weekly-graph-heading{flex-wrap:nowrap;gap:4px 10px}.weekly-graph h4,.weekly-position,.allowance-graph h4{font-size:var(--body);line-height:1.15;margin:0}
+.weekly-position{white-space:nowrap}.weekly-comparison{font-size:clamp(22px,2.3vmin,32px)}
+.weekly-cycle,.weekly-comparison small,.weekly-history-note,.weekly-legend{font-size:var(--small)}
+.weekly-history-note{padding-bottom:3px}
+.weekly-plot{min-height:90px}.allowance-graph .weekly-graph-heading{grid-row:1}.allowance-graph .weekly-plot{grid-row:2}.allowance-note{grid-row:3}
+.allowance-date,.allowance-note{font-size:var(--small);line-height:1.15;color:#3c4c65}.allowance-note{margin:0;padding-bottom:3px}.allowance-date{white-space:nowrap}
+.allowance-graph{border-top:1px solid #b7c3d5;padding-top:4px}
+.provider-details{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:4px 16px;align-items:start;padding-top:4px}
+.provider-details .pace-plan{grid-column:1;padding:0}.provider-details .pace-plan h4{font-size:var(--small);margin:0 0 3px}.provider-details .pace-plan p{font-size:var(--small);margin:0;line-height:1.15}
+.provider-details .separate-limits{grid-column:2;border-top:0;padding:0;font-size:var(--small);line-height:1.15;gap:2px}
+.provider-details .separate-limit{display:flex;flex-wrap:wrap;gap:0 6px}.provider-details .constraint-reset{font-size:var(--small)}
+.codex .provider-details .pace-plan{grid-column:1/-1}.graph-empty{margin:0;font-size:var(--small);line-height:1.3}
+:root[data-theme=dark] .allowance-date,:root[data-theme=dark] .allowance-note,:root[data-theme=dark] .graph-empty{color:var(--fs-muted)}
+:root[data-theme=dark] .allowance-graph{border-color:var(--fs-border)}
+@media(max-height:820px){
+ :root{--body:18px;--small:15px;--space:10px}
+ .screen-card{padding:10px}.card-heading h2{font-size:30px}.card-meta .freshness,.manual-reset-meta{font-size:15px}.check-now{font-size:15px;min-height:26px}
+ .today-plan{padding:3px 0}.today-plan h3{font-size:20px}.hero-number{font-size:66px}.today-plan p{font-size:17px}.today-plan .baseline-note{font-size:15px}
+ .week-plan{padding:3px 0;column-gap:16px}.week-plan strong,.week-plan .week-reset b{font-size:30px}.week-plan>div>p{font-size:15px}
+ .weekly-comparison{font-size:22px}.weekly-position{font-size:17px}.weekly-legend{gap:2px 12px}
+ #fullscreen-cards{grid-template-rows:auto auto auto auto auto auto minmax(70px,1fr) auto auto auto minmax(70px,1fr) auto auto;row-gap:1px}
+ .weekly-graph,.allowance-graph{gap:1px}.weekly-plot{min-height:70px}.provider-details{gap:2px 10px}.allowance-graph{padding-top:2px}
+}
+@media(max-width:1000px){.weekly-graph-heading{flex-wrap:wrap}.provider-details{grid-template-columns:1fr}.provider-details .separate-limits{grid-column:1}.provider-details .pace-plan{grid-column:1}.allowance-date{font-size:15px}}
+@media(max-height:680px){#fullscreen-cards{overflow-y:auto}.screen-card{min-height:540px}.weekly-position{font-size:15px}.weekly-graph h4,.allowance-graph h4{font-size:16px}.today-plan h3{font-size:18px}.hero-number{font-size:58px}}
+@media(max-width:900px) and (min-height:1000px){
+ #fullscreen-cards{grid-template-columns:1fr;grid-template-rows:repeat(2,minmax(0,1fr));row-gap:var(--space);overflow-y:auto}
+ .screen-card{grid-row:auto;grid-template-rows:auto auto auto auto auto auto 70px auto auto auto 70px auto auto;min-height:660px;row-gap:1px}
+ .provider-details{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}.provider-details .separate-limits{grid-column:2}
+ .weekly-plot{min-height:70px}.today-plan h3{font-size:21px}.hero-number{font-size:64px}
+}
+
+/* The lower plots are daily differences of the same weighted weekly ideal. */
+.allowance-bar{fill:#5988F9;fill-opacity:.43;stroke:#234679;stroke-width:1.4}.claude .allowance-bar{fill:#D97757;stroke:#7c3b1c}
+.allowance-future{fill-opacity:.2;stroke-dasharray:3 2}.allowance-zero{stroke:#234679;stroke-width:2}.claude .allowance-zero{stroke:#7c3b1c}
+.allowance-current{fill:#234679;fill-opacity:.065}.claude .allowance-current{fill:#7c3b1c}
+.allowance-actual{fill:#172133;stroke:#edf2ff;stroke-width:1.5}.claude .allowance-actual{stroke:#fff3ed}.allowance-interpolated{stroke-dasharray:2 2}
+.allowance-value,.current-day-label{font-weight:650}.current-day-label{text-decoration:underline}.allowance-unknown{font-weight:650}
+.allowance-value-background{fill:#edf2ff}.claude .allowance-value-background{fill:#fff3ed}
+:root[data-theme=dark] .allowance-value-background{fill:var(--fs-card)}
+:root[data-theme=dark] .allowance-bar{fill:#83a8ff;stroke:#a2bdff}:root[data-theme=dark] .claude .allowance-bar{fill:#efa080;stroke:#ffc0a2}
+:root[data-theme=dark] .allowance-current{fill:#a2bdff}:root[data-theme=dark] .claude .allowance-current{fill:#ffc0a2}
+:root[data-theme=dark] .allowance-actual{fill:#f4f6fb;stroke:#19263e}:root[data-theme=dark] .claude .allowance-actual{stroke:#362720}
+:root[data-theme=dark] .allowance-zero{stroke:#a2bdff}:root[data-theme=dark] .claude .allowance-zero{stroke:#ffc0a2}
+
+/* Actual use is a filled bar; its own saved allowance is an outline. */
+.allowance-bar{fill:none;stroke:#234679;stroke-width:2}.claude .allowance-bar{fill:none;stroke:#7c3b1c}.allowance-reference{stroke-dasharray:5 3}.allowance-future{fill:none;opacity:.75}
+.used-bar{fill:#345fbe}.claude .used-bar{fill:#a34829}.used-zero{stroke:#345fbe;stroke-width:3}.claude .used-zero{stroke:#a34829}
+.overage-fill{fill:#942d27}.usage-hatch{fill:none;stroke:#edf2ff;stroke-width:1.4;stroke-opacity:.8}
+:root[data-theme=dark] .allowance-bar{fill:none;stroke:#a2bdff}:root[data-theme=dark] .claude .allowance-bar{fill:none;stroke:#ffc0a2}
+:root[data-theme=dark] .used-bar{fill:#83a8ff}:root[data-theme=dark] .claude .used-bar{fill:#efa080}
+:root[data-theme=dark] .used-zero{stroke:#83a8ff}:root[data-theme=dark] .claude .used-zero{stroke:#efa080}
+:root[data-theme=dark] .overage-fill{fill:#ff9d8b}:root[data-theme=dark] .usage-hatch{stroke:var(--fs-card)}
+
+/* Keep intrinsic SVG dimensions out of subgrid track sizing. */
+.weekly-plot{position:relative}.weekly-plot svg{position:absolute;inset:0;width:100%;height:100%}
+
+/* Triple each original plot row; keep header controls outside the scroll area.
+   The scrollbar uses the existing right padding, preserving both card widths. */
+body:has(#fullscreen-cards[data-tall-plots=true]){grid-template-columns:minmax(0,1fr)}
+#fullscreen-cards[data-tall-plots=true]{grid-template-rows:var(--tall-shared-rows);align-content:start;overflow-y:scroll;width:calc(var(--graph-base-width) + 8px)}
+#fullscreen-cards[data-tall-plots=true] .weekly-graph .weekly-plot{height:var(--tall-week-height);min-height:var(--tall-week-height)}
+#fullscreen-cards[data-tall-plots=true] .allowance-graph .weekly-plot{height:var(--tall-day-height);min-height:var(--tall-day-height)}
+#fullscreen-cards[data-tall-plots=true]::-webkit-scrollbar{width:8px}
+#fullscreen-cards[data-tall-plots=true]::-webkit-scrollbar-thumb{background:#8fa3bd;border-radius:4px}
+#fullscreen-cards[data-tall-plots=true]::-webkit-scrollbar-track{background:transparent}
+@media(max-width:900px) and (min-height:1000px){
+ #fullscreen-cards[data-tall-plots=true]{grid-template-rows:repeat(2,max-content)}
+ #fullscreen-cards[data-tall-plots=true] .screen-card{grid-template-rows:var(--tall-card-rows)}
+}

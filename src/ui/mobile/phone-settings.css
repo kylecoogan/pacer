@@ -1,0 +1,87 @@
+/* Phone edits use the same form and validation as the desktop. The keyboard
+   picker and navigation are sized for a finger and the visible viewport. */
+#settings[data-phone=true]{
+ --pad:clamp(16px,4.8vw,32px);--gap:21px;font-size:16px;
+ height:100vh;height:100dvh;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+ background:var(--paper);
+}
+#settings[data-phone=true] :is(select,button,.toggle,.provider-row>label){min-height:44px;touch-action:manipulation}
+#settings[data-phone=true] select{font-size:16px;min-width:0}
+#settings[data-phone=true] input[type=checkbox]:not(.switch input){width:20px;height:20px}
+#settings[data-phone=true] .intro{line-height:1.52;font-size:.92em}
+#settings[data-phone=true] main{overscroll-behavior:contain;padding-bottom:38px}
+#settings[data-phone=true] .nav-heading{display:block;color:var(--mut);font-size:.86em;letter-spacing:0}
+#settings[data-phone=true] .setup-bar{gap:3px 12px;padding-block:4px 0}
+#settings[data-phone=true] .setup-heading p{font-size:.95em}
+#settings[data-phone=true] .provider-status{line-height:1.4;font-size:.88em}
+#settings[data-phone=true] h2{font-size:1.1em}
+#settings[data-phone=true] #providers-heading{flex:1}
+#settings[data-phone=true] #providers .muted{font-size:.84em}
+#settings[data-phone=true] .segments{display:flex;gap:0}
+#settings[data-phone=true] .segments button{padding:.4em .5em;flex:1;font-size:.85em}
+#settings[data-phone=true] .provider-row{grid-template-columns:minmax(0,1fr) auto;gap:0 8px}
+#settings[data-phone=true] .provider-status{grid-column:1/-1;grid-row:2;margin:2px 0 8px}
+#settings[data-phone=true] .connect-actions{grid-row:1;grid-column:2}
+#settings[data-phone=true] .provider-row>label{gap:.65em}
+#settings[data-phone=true] .agent-choices .choice:last-child{display:grid;grid-template-columns:1fr;gap:5px}
+#settings[data-phone=true] .choice{font-size:.95em}
+#settings[data-phone=true] .clients{gap:0 14px}
+#settings[data-phone=true] .preview-advice .line select{margin-block:0}
+#settings[data-phone=true] #notice{font-size:.83em;line-height:1.36}
+#settings[data-phone=true] footer{padding-block:10px;gap:8px}
+#settings[data-phone=true] footer button{padding-inline:14px}
+.phone-keys>label{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px;margin:12px 0}
+.phone-keys .key-modifiers{display:flex;gap:5px}
+.phone-keys .key-modifiers button{flex:1;min-width:0;border-color:var(--line);font-size:.92em}
+.phone-keys .key-modifiers button[aria-pressed=true]{color:var(--paper);background:var(--blue)}
+.fetch-settings{padding:max(4px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));display:grid;gap:18px;justify-items:start}
+.fetch-settings p{display:flex;gap:9px;color:var(--mut)}
+.fetch-settings button{min-height:44px;touch-action:manipulation}
+.fetch-settings header{width:100%}
+.fetch-settings .to-dashboard{color:var(--mut);padding-inline:8px;margin-right:-8px}
+@media(max-width:1099px){
+ #settings[data-phone=true] .setup-bar nav{width:100%;margin:auto;display:grid;grid-template-columns:1.18fr 1fr 1fr;gap:0}
+ #settings[data-phone=true] .setup-bar nav button{justify-content:center;font-size:clamp(13px,3.6vw,16px);padding-inline:2px}
+ #settings[data-phone=true] .setup-bar nav button i{display:none}
+ #settings[data-phone=true] .guide-editor{display:flex;flex-direction:column}
+ #settings[data-phone=true] .pace-example{width:100%;max-width:450px;align-self:center}
+}
+@media(max-width:690px){
+ #settings[data-phone=true] .schedule{grid-template-columns:1fr 1fr}
+ #settings[data-phone=true] .schedule label:first-child{grid-column:1/-1}
+ #settings[data-phone=true] .day-row{grid-template-columns:1fr;gap:0}
+ #settings[data-phone=true] .day{display:grid;grid-template-columns:86px minmax(0,1fr) 113px;align-items:center;gap:12px;padding:5px 0}
+ #settings[data-phone=true] .day:has(select[hidden]){grid-template-columns:90px minmax(0,1fr);padding-block:9px}
+ #settings[data-phone=true] .day select{padding-inline:6px}
+ #settings[data-phone=true] .agent-choices{grid-template-columns:1fr}
+ #settings[data-phone=true] .agent-choices label{gap:6px}
+ #settings[data-phone=true] .segments>button{font-size:clamp(12px,3.45vw,14px)}
+}
+@media(max-height:460px) and (min-width:500px){
+ #settings[data-phone=true] .setup-bar{display:flex;flex-wrap:nowrap;justify-content:space-between;padding-block:1px}
+ #settings[data-phone=true] .setup-bar nav{width:auto;margin:0;gap:8px}
+ #settings[data-phone=true] .setup-bar nav button{font-size:13px}
+ #settings[data-phone=true] .nav-heading{display:none}
+ #settings[data-phone=true] footer{flex-wrap:nowrap;padding-block:4px}
+ #settings[data-phone=true] footer button{font-size:14px;padding-inline:11px}
+ #settings[data-phone=true] #notice{font-size:12px}
+}
+@media(forced-colors:active){
+ #settings[data-phone=true] button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-3px}
+}
+
+.phone-display{display:grid;gap:16px}
+.phone-display label{display:grid;gap:6px;font-weight:570}
+.phone-display label.line{display:flex;justify-content:space-between}
+.phone-display select{min-height:44px;font-size:16px}
+.phone-display input{height:22px;width:22px}
+.phone-display p:empty{display:none}
+.phone-display [role=status]:not(:empty){color:var(--warning)}
+.duet-hint{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+
+#settings[data-phone=true] .single-key-prompt{margin-top:12px}
+#settings[data-phone=true] .key-decisions button{min-height:44px}
+#settings[data-phone=true] .phone-keys .key-typing-note{margin-top:10px;line-height:1.4}
+
+@media(min-width:1100px){#settings[data-phone=true] .back-settings{align-self:start}}

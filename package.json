@@ -1,0 +1,31 @@
+{
+  "name": "pacer-preview",
+  "productName": "Pacer Preview",
+  "version": "1.24.0-preview.8",
+  "private": true,
+  "description": "Track Codex, Claude and Gemini usage, pace and resets with optional local agent guidance.",
+  "scripts": {
+    "build": "node tools/build.cjs",
+    "start": "node tools/run.cjs start",
+    "test": "node tools/run.cjs test",
+    "test:desktop": "node tools/run.cjs desktop",
+    "test:mobile": "node tools/run.cjs mobile",
+    "test:strip": "node tools/run.cjs strip",
+    "test:installer": "node tools/run.cjs installer",
+    "package:win": "node tools/run.cjs package",
+    "package:mac": "python tools/packaging/mac-build.py",
+    "check:repo": "node tools/check-repo.cjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
+    "electron": "44.13.2",
+    "esbuild": "^0.25.12",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "engines": {
+    "node": "24.19.0"
+  },
+  "license": "GPL-3.0-only"
+}

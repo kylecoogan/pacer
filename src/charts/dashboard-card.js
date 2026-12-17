@@ -1,0 +1,20 @@
+(function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory(require('./weekly-chart.js'),require('./allowance-chart.js'));else root.PacerDashboardCard=factory(root.WeeklyChart,root.AllowanceChart);})(typeof globalThis==='object'?globalThis:this,function(WeeklyChart,AllowanceChart){
+'use strict';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),metric=(name,value)=>' data-fs-metric="'+name+'" data-source-value="'+esc(value)+'"';
+function render(m,chart,allowances,{observedAt='',checksHtml=''}={}){
+ const hero=m.hero;
+ let h='<article class="screen-card '+m.name.toLowerCase()+'" data-provider="'+m.name+'" data-status="'+esc(m.status)+'" data-tone="'+m.tone+'" data-historical="'+!!m.historical+'" data-observed-at="'+esc(observedAt)+'"><header class="card-heading"><h2>'+m.name+'</h2><div class="card-meta"><span class="freshness">'+esc(m.freshness)+'</span><p class="manual-reset-meta">Manual resets: <b data-manual-reset-provider="'+m.name+'" data-manual-status="'+esc(m.manualResets.status)+'" data-manual-count="'+esc(m.manualResets.remaining??'')+'" aria-label="'+esc(m.manualResets.aria)+'">'+esc(m.manualResets.text)+'</b></p>'+checksHtml+'</div></header><section class="today-plan"><h3>'+esc(m.tone==='ready'?'Today’s balance':m.headline)+'</h3><div class="hero-number"><strong'+(hero.value!==null?metric('today',hero.value):'')+'>'+esc(hero.amount??'—')+'</strong><span>'+esc(hero.unit)+'</span></div><p class="hero-label">'+esc(hero.label)+'</p>';
+ if(m.usedToday)h+='<p class="today-used">'+(m.historical?'Last used today':'Used today')+' <b'+metric('used',m.usedToday.value)+'>'+esc(m.usedToday.amount)+' pp</b><span class="allocation">of '+esc(m.allocation.amount)+' pp planned</span></p>';
+ else h+='<p class="today-used unknown-copy">'+esc(m.available?'Today’s consumption unconfirmed':m.reason)+'</p>';
+ if(m.dailyRate)h+='<p class="today-rate">Suggested pace: <b>'+esc(m.dailyRate.amount)+' '+esc(m.dailyRate.unit)+'</b></p>';
+ else if(m.available&&m.usedToday)h+='<p class="today-rate">'+esc(m.reason)+'</p>';
+ h+='<p class="baseline-note">'+esc(m.baseline||'')+'</p></section>';
+  if(m.week)h+='<section class="week-plan" aria-label="Wake-days until weekly reset and remaining budget"><div><p>Wake-days<span class="wake-left"> left</span></p><strong'+(m.week.wakeDays!==null?metric('wakeDays',m.week.wakeDays):'')+'>'+esc(m.week.wakeAmount??'-')+'</strong></div><div class="week-reset"><p>'+(m.historical?'Last week left':'Week left')+'</p><b'+metric('week',m.week.remaining)+'>'+esc(m.week.amount)+'%</b></div><p class="week-reset-time">Reset '+esc(m.week.reset)+(m.week.dayHours?'':' · waking schedule unconfirmed')+'</p><div class="quota-bar" aria-hidden="true"><span data-remaining="'+Math.max(0,Math.min(100,m.week.remaining))+'"></span></div></section>';
+ else h+='<section class="week-plan unavailable-week"><p>Weekly balance and reset unconfirmed</p></section>';
+ h+=WeeklyChart.section(chart)+AllowanceChart.section(allowances)+'<footer class="provider-details">';
+ if(m.pace)h+='<section class="pace-plan"><h4>'+esc(m.pace.title)+'</h4><p>'+esc(m.pace.detail)+'</p>'+(m.pace.target?'<p class="reset-target">To reach zero at weekly reset: <b>'+esc(m.pace.target.amount)+' '+esc(m.pace.target.unit)+'</b></p>':'')+'</section>';
+ if(m.constraints.length)h+='<section class="separate-limits" aria-label="Separate Claude limits">'+m.constraints.map(c=>'<div class="separate-limit '+(c.exhausted?'exhausted':'')+'"><b>'+esc(c.label)+'</b><span'+(c.available||c.historical?metric(c.slot,c.remaining):'')+'>'+esc(c.historical?c.amount+'% last reported':c.available?c.amount+'% left · '+(c.slot==='seven_day_fable'?(c.wakeAmount??'Unconfirmed')+' wake-days':'reset '+c.reset):'Unconfirmed')+'</span>'+(c.slot==='seven_day_fable'&&c.available?'<small class="constraint-reset">Reset '+esc(c.exactReset)+'</small>':'')+'</div>').join('')+'</section>';
+ return h+'</footer></article>';
+}
+return {render};
+});

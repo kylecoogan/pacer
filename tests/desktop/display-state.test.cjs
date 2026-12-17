@@ -1,0 +1,8 @@
+const{test}=require('node:test'),assert=require('node:assert/strict'),D=require('../../build/app/usage/display-state.js');
+const now=Date.parse('2026-10-05T23:30:00Z');
+const model={daily:4.4,status:'ready',resetAt:new Date(now+60000).toISOString(),observedAt:new Date(now-10000).toISOString()};
+test('countdown ticks preserve the saved daily allowance',()=>{assert.equal(D.current(model,now).daily,4.4);assert.equal(D.current(model,now+59000).daily,4.4);});
+test('a reset hides numeric guidance immediately between local status reads',()=>{const result=D.current({...model,weeklyRemaining:26},now+60000);assert.equal(result.daily,null);assert.equal(result.weeklyRemaining,null);assert.equal(result.status,'reset');assert.equal(result.resetAt,null);assert.equal(model.daily,4.4);});
+test('a sparse source expires immediately at the freshness boundary',()=>{const result=D.current({...model,resetAt:new Date(now+86400000).toISOString()},now+15*60000);assert.equal(result.daily,null);assert.equal(result.status,'stale');});
+test('offline and missing baseline models remain as supplied',()=>{const offline={daily:null,status:'offline',resetAt:null};assert.equal(D.current(offline,now),offline);});
+test('five-hour reset clears immediately while current daily and weekly balances remain',()=>{const original={...model,weeklyRemaining:26,resetAt:new Date(now+86400000).toISOString(),sessionRemaining:80,sessionResetAt:new Date(now+30000).toISOString()};const expired=D.current(original,now+30000);assert.equal(expired.sessionRemaining,null);assert.equal(expired.sessionResetAt,null);assert.equal(expired.daily,4.4);assert.equal(expired.weeklyRemaining,26);assert.equal(original.sessionRemaining,80);});

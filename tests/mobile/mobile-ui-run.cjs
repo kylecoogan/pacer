@@ -1,0 +1,16 @@
+'use strict';
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
+const [mode='all',target='build/app',label=mode]=process.argv.slice(2);
+if(!['all','display','history','manager','controls','baseline'].includes(mode))throw Error('Use all, display, history, manager, controls or baseline');
+if(!/^[\w-]+$/.test(label))throw Error('Use a plain output folder name');
+const electron=process.env.PACER_QA_ELECTRON||require('electron');
+const temp=fs.realpathSync.native(os.tmpdir()),profile=fs.mkdtempSync(path.join(temp,'pacer-view-test-'));
+const out=path.join(__dirname,'../../artifacts/mobile',label);
+fs.mkdirSync(out,{recursive:true});
+const env={...process.env,MOBILE_TEST_MODE:mode,MOBILE_TEST_ROOT:path.resolve(target),MOBILE_TEST_OUTPUT:out,MOBILE_TEST_RESULT:path.join(profile,'passed')};
+delete env.ELECTRON_RUN_AS_NODE;
+const result=spawnSync(electron,['--user-data-dir='+profile,path.join(__dirname,'mobile-ui-electron.cjs')],{env,windowsHide:true,stdio:'inherit',timeout:110000});
+if(result.error)throw result.error;
+const ok=fs.existsSync(env.MOBILE_TEST_RESULT);
+if(path.dirname(fs.realpathSync.native(profile))===temp&&/^pacer-view-test-[A-Za-z0-9]{6}$/.test(path.basename(profile)))fs.rmSync(profile,{recursive:true,maxRetries:4});
+process.exitCode=ok?0:result.status||1;

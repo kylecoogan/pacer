@@ -1,0 +1,23 @@
+/* Desktop dashboard finish. Imported after orbit.css by orbit.jsx only, so the
+   phone app keeps its own treatment. Nothing here changes a dial's size. */
+
+/* Today, the limits and the resets are peers. Give them matching headings. */
+.daily-plan h2{font-size:1.45em;letter-spacing:-.043em;line-height:1.2}
+
+/* Rows answer across their full width. The shadow extends the hover color past
+   the text without moving it or the rules between rows. */
+.event:not(:disabled):hover,.bank-row:not(:disabled):hover,.plan-line:not(:disabled):hover{box-shadow:-9px 0 var(--raised),9px 0 var(--raised)}
+.plan-line{border-radius:0}
+.event:focus-visible,.bank-row:focus-visible{border-radius:4px}
+.plan-line:focus-visible,.limit-figure:focus-visible{outline-offset:2px;border-radius:6px}
+
+/* Dials and bars change at once. Pacer keeps reading while it is hidden, so a
+   transition would replay on a quick peek and briefly show an old balance. */
+
+/* Provider sheet. Focus lands on the part that was selected. */
+.detail-sheet>p:first-child{font-size:.94em}
+.detail-sheet [data-autofocus]{scroll-margin:88px 0 20px}
+.detail-sheet .fact [class=line] b{font-size:1.14em}
+.detail-sheet .bank-details h2{font-size:1.14em}
+
+@media(min-width:981px) and (max-height:825px){.daily-plan h2{font-size:1.32em}}

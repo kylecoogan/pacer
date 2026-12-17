@@ -1,0 +1,55 @@
+# Local dependencies, generated app and release output
+node_modules/
+build/
+dist/
+release/
+coverage/
+artifacts/
+.cache/
+*.bundle.js
+*.bundle.css
+*.exe
+*.dll
+*.zip
+*.asar
+*.msi
+*.dmg
+*.app/
+
+# Pacer data, paired devices and local sign-in state
+preview-data/
+user-data/
+.pacer/
+*.local.*
+*.local
+*.used
+setup.json
+placement.json
+source-launchers.json
+*STATE*.json
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+*.p12
+*.db
+*.sqlite*
+*.log
+*.lnk
+*-qa/
+**/Session Storage/
+**/Local Storage/
+**/Network/
+
+# Local editors, OS files and test caches
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+__pycache__/
+*.py[cod]
+*.tmp
+*.bak
+*.swp

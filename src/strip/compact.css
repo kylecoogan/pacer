@@ -1,0 +1,182 @@
+*{box-sizing:border-box}
+:root{
+  --paper:#10151d;
+  --card:#191f29;
+  --text:#f5f7fc;
+  --muted:#a7b2c4;
+  --line:#303947;
+  --codex:#77bdff;
+  --claude:#ffa77c;
+  --gemini:#bda6ff;
+  --warning:#ffc38c;
+  --focus:#99ceff;
+  color-scheme:dark;
+  color:var(--text);
+  background:var(--paper);
+  font:13px/1.25 "Segoe UI",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+body{margin:0;width:100vw;height:100vh;overflow:hidden;display:flex;align-items:stretch}
+.window-tools{display:contents}
+.grip{
+  flex:0 0 18px;
+  display:grid;
+  place-items:center;
+  color:var(--muted);
+  -webkit-app-region:drag;
+}
+.controls,.readings,.brand-name,.number{display:flex;align-items:center}
+.controls{order:2;flex:none;padding:0 6px;gap:2px}
+.window-tools button{
+  display:grid;
+  place-items:center;
+  border:0;
+  background:transparent;
+  color:#c0cad9;
+  border-radius:5px;
+  cursor:pointer;
+  padding:0;
+  width:26px;
+  height:28px;
+  font:16px/1 "Segoe UI",sans-serif;
+  -webkit-app-region:no-drag;
+}
+.window-tools button:hover,.window-tools button[aria-pressed=true]{background:#2b3747;color:var(--text)}
+.window-tools button:active{background:#3c4a5d}
+button:focus-visible,.pane:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.window-tools svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.app-label,#open-dashboard span,.manual-reset-compact,.used,.reset,.session,.session-reset{display:none}
+.readings{order:1;flex:1;min-width:0;min-height:0;user-select:none}
+.pane{
+  --accent:var(--codex);
+  flex:1;
+  min-width:0;
+  display:grid;
+  grid-template-columns:minmax(max-content,1.16fr) minmax(max-content,1fr) minmax(max-content,.9fr);
+  grid-template-rows:19px 14px;
+  align-content:center;
+  align-items:center;
+  padding:0 clamp(8px,1.5vw,28px);
+  column-gap:6px;
+  container-type:inline-size;
+  position:relative;
+  white-space:nowrap;
+}
+.claude{--accent:var(--claude)}
+.gemini{--accent:var(--gemini)}
+.pane:not([hidden])~.pane::before{content:"";position:absolute;inset:3px auto 3px 0;width:1px;background:var(--line)}
+.brand{grid-column:1;grid-row:1;color:var(--accent);font-weight:650}
+.brand-name{gap:2px}
+.provider-marks{position:absolute;pointer-events:none}
+.brand-name span,.brand-name .provider-mark{-webkit-app-region:drag}
+.brand-name .provider-mark{display:none}
+@container(min-width:226px){
+  [data-orientation=horizontal] .brand-name .provider-mark{display:block;width:16px;height:16px;margin-right:2px}
+  [data-orientation=horizontal] .refresh-age{padding-left:20px}
+}
+#strip-refresh:disabled,#dash-refresh:disabled{color:var(--muted);cursor:wait}
+:is(#strip-refresh,#dash-refresh)[data-failed=true]{color:var(--warning)}
+:is(#strip-refresh,#dash-refresh)[aria-busy=true] svg{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){:is(#strip-refresh,#dash-refresh)[aria-busy=true] svg{animation:none}}
+.refresh-age,.field-label,.unit{color:var(--muted);font-size:11px}
+.refresh-age{grid-column:1;grid-row:2}
+.pane:is([data-collection=stale],[data-collection=error],[data-collection=offline],[data-collection=paused],[data-status=reset]) .refresh-age,
+.pane[data-negative=true] .value{color:var(--warning)}
+.pane-open{
+  display:grid;
+  grid-column:2/4;
+  grid-row:1/3;
+  grid-template-columns:subgrid;
+  grid-template-rows:subgrid;
+  color:inherit;background:none;border:0;border-radius:5px;
+  padding:0;text-align:inherit;font:inherit;cursor:pointer;
+  -webkit-app-region:no-drag
+}
+.pane-open:hover{background:var(--card)}
+.pane-open:active{background:var(--line)}
+.pane-open:focus-visible{outline-offset:0}
+.balance,.week{grid-row:1/3;display:grid;grid-template-rows:19px 14px;align-items:center}
+.number{gap:1px;align-items:baseline}
+.value,.week-value{font-size:16px;line-height:19px;font-weight:620}
+@container(max-width:210px){
+  .brand-name{font-size:12px;gap:1px}
+  .value,.week-value{font-size:14px}
+  .unit,.field-label,.refresh-age{font-size:10.5px}
+}
+@container(max-width:180px){
+  .brand-name{font-size:11px;gap:0}
+  .value,.week-value{font-size:13px}
+  .unit,.field-label,.refresh-age{font-size:10px}
+}
+@container(max-width:158px){
+  .value,.week-value{font-size:12px}
+}
+@media(min-width:730px){
+  [data-orientation=horizontal]:not([data-providers="3"]) #open-dashboard{
+    display:flex;align-items:center;justify-content:center;gap:5px;width:102px;
+    font:600 12px "Segoe UI",sans-serif;background:#283444;color:var(--text);margin-right:4px
+  }
+  [data-orientation=horizontal]:not([data-providers="3"]) #open-dashboard span{display:inline}
+}
+@media(min-width:880px){
+  [data-orientation=horizontal][data-providers="3"] #open-dashboard{
+    display:flex;align-items:center;justify-content:center;gap:5px;width:102px;
+    font:600 12px "Segoe UI",sans-serif;background:#283444;color:var(--text);margin-right:4px
+  }
+  [data-orientation=horizontal][data-providers="3"] #open-dashboard span{display:inline}
+}
+@media(max-width:880px){
+  [data-providers="3"] .pane{padding-inline:7px;column-gap:4px}
+}
+@media(max-width:740px){
+  .grip{flex-basis:14px}
+  .controls{padding-inline:3px;gap:1px}
+  .controls button{width:22px}
+  .pane{padding-inline:5px;column-gap:4px}
+  [data-providers="3"] .pane{padding-inline:4px;column-gap:3px}
+}
+/* At taskbar height a two-row toolbar keeps all seven actions beside three readings. */
+@media(max-width:655px){
+  [data-providers="3"] .controls{display:grid;align-content:center;grid-template-columns:repeat(4,22px);gap:0}
+  [data-providers="3"] .controls button{width:22px;height:clamp(19px,45vh,25px)}
+  [data-providers="3"] .controls svg{width:14px;height:14px}
+  [data-providers="3"] .pane{padding-inline:3px;column-gap:2px}
+}
+html[data-orientation=vertical] body{flex-direction:column}
+[data-orientation=vertical] .grip{flex-basis:16px}
+[data-orientation=vertical] .grip span:first-child{transform:rotate(90deg)}
+[data-orientation=vertical] .controls{
+  display:grid;grid-template-columns:repeat(2,1fr);justify-items:center;
+  padding:2px 0;gap:0;border-top:1px solid var(--line)
+}
+[data-orientation=vertical] .controls button{height:21px;width:min(46vw,28px)}
+[data-orientation=vertical] .readings{
+  flex-direction:column;overflow-y:auto;overscroll-behavior:contain
+}
+[data-orientation=vertical] .readings::-webkit-scrollbar{width:2px}
+[data-orientation=vertical] .readings::-webkit-scrollbar-track{background:var(--line)}
+[data-orientation=vertical] .readings::-webkit-scrollbar-thumb{background:#8495ab;border-radius:2px}
+[data-orientation=vertical] .pane{
+  width:100%;flex:1 0 96px;display:flex;flex-direction:column;
+  justify-content:center;text-align:center;gap:1px;padding:3px 0
+}
+[data-orientation=vertical] .pane:not([hidden])~.pane::before{inset:0 4px auto;width:auto;height:1px}
+[data-orientation=vertical] .brand-name{flex-direction:column;gap:0;font-size:11px;line-height:14px}
+[data-orientation=vertical] .pane-open{display:flex;flex-direction:column;gap:1px;text-align:center}
+[data-orientation=vertical] .pane-open:focus-visible{outline-offset:-1px}
+[data-orientation=vertical] .refresh-age,[data-orientation=vertical] .field-label{line-height:12px;font-size:10px}
+[data-orientation=vertical] .balance,[data-orientation=vertical] .week{grid-template-rows:16px 12px;justify-items:center}
+[data-orientation=vertical] .value,[data-orientation=vertical] .week-value{font-size:13px;line-height:16px}
+[data-orientation=vertical] .unit{font-size:10px}
+@media(max-width:54px){
+  [data-orientation=vertical] .value,[data-orientation=vertical] .week-value{font-size:11px}
+  [data-orientation=vertical] .field-label{letter-spacing:-.35px;word-spacing:-1px}
+}
+@media(max-height:210px){
+  [data-orientation=vertical] .grip{flex-basis:12px;font-size:11px}
+  [data-orientation=vertical] .controls{grid-template-columns:repeat(3,1fr);padding:0}
+  [data-orientation=vertical] .controls button{width:min(32vw,25px);height:19px}
+  [data-orientation=vertical] .controls svg{width:14px;height:14px}
+  [data-orientation=vertical] .pane{flex-basis:89px;padding:1px 0}
+}

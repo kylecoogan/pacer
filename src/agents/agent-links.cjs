@@ -1,0 +1,270 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {randomUUID,createHash}=require('node:crypto');
+const {isDeepStrictEqual}=require('node:util');
+const clients={
+ codex:['.codex/AGENTS.md','.codex/hooks.json'],
+ claude:['.claude/CLAUDE.md','.claude/settings.json'],
+ antigravity:['.gemini/GEMINI.md','.gemini/config/hooks.json'],
+ copilot:['.copilot/copilot-instructions.md']
+};
+const start='<!-- pacer-local:begin -->',end='<!-- pacer-local:end -->';
+const digest=s=>s===null?null:createHash('sha256').update(s).digest('hex');
+const dict=v=>v&&typeof v==='object'&&!Array.isArray(v);
+const quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
+function instructions(platform){
+ const loc=platform==='win32'?'In PowerShell, use & "$HOME\\.local\\bin\\pacer.cmd" if pacer is outside PATH.':'Use "$HOME/.local/bin/pacer" if pacer is outside PATH.';
+ return [start,'## Local Pacer',
+ 'Before drafting a spec, making a substantial plan, starting a large batch, or delegating to local agents, run pacer plan --json with --provider Codex, Claude, or Gemini for the intended provider and --workers N for the proposed new workers. '+loc,
+ 'Add --locked for a named provider or model, --model fable for Fable, and --available with comma-separated approved providers when the task restricts choices. During interactive work, flag fast usage once and let the user decide whether to slow down, defer, or switch.',
+ 'Only for explicitly unattended work, add --mode autonomous. Follow the returned advice for new work and recheck between batches or after a reset. A pause preserves progress. Missing data grants no extra capacity. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
+ end].join('\n');
+}
+function linker({home=os.homedir(),platform=process.platform,node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),io=fs}={}){
+ const win=platform==='win32';
+ const root=path.join(home,'.pacer'),bin=path.join(home,'.local','bin',win?'pacer.cmd':'pacer');
+ const manifest=path.join(root,'links.local.json'),backupDir=path.join(root,'backups');
+ const cliFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
+ const commandFile=path.join(root,'cli','agent-cli.cjs');
+ const limit=2*1024*1024;
+ function safePath(file){
+  const relative=path.relative(home,file);
+  if(!relative||path.isAbsolute(relative)||relative.split(path.sep).includes('..'))throw Error('Invalid local profile path.');
+  let dir=home;
+  for(const component of relative.split(path.sep).slice(0,-1)){
+   dir=path.join(dir,component);
+   let stat;
+   try{stat=io.lstatSync(dir)}catch(e){if(e.code==='ENOENT')break;throw e}
+   if(stat.isSymbolicLink()||!stat.isDirectory())throw Error('A profile folder has been redirected. Review it before linking Pacer.');
+  }
+ }
+ function read(file){
+  safePath(file);
+  let stat;
+  try{stat=io.lstatSync(file)}catch(e){if(e.code==='ENOENT')return null;throw e}
+  if(!stat.isFile()||stat.size>limit)throw Error('Expected a small local file for '+path.basename(file)+'. Nothing was replaced.');
+  const bytes=io.readFileSync(file),value=bytes.toString('utf8');
+  if(!Buffer.from(value,'utf8').equals(bytes)||value.includes('\0'))throw Error('The profile must use UTF-8.');
+  return value;
+ }
+ function parse(text){
+  try{const value=JSON.parse((text??'{}').replace(/^\uFEFF/,''));if(dict(value))return value}catch{}
+  throw Error('A profile is not valid JSON. Nothing was replaced.');
+ }
+ function write(file,text,expected){
+  if(read(file)!==expected)throw Error('A profile changed during setup. Review it and retry.');
+  if(text===null){if(expected!==null)io.unlinkSync(file);return}
+  io.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
+  const tmp=file+'.'+randomUUID()+'.tmp';
+  try{
+   io.writeFileSync(tmp,text,{flag:'wx',mode:file===bin?0o700:0o600});
+   if(read(file)!==expected)throw Error('The local file changed. Retry after closing the other editor.');
+   io.renameSync(tmp,file);
+  }finally{try{io.unlinkSync(tmp)}catch{}}
+ }
+ function commandLine(){
+  if(win&&[bin,node,cli].some(s=>/[%!"\r\n]/.test(s)))throw Error('Unsupported Windows path for Pacer.');
+  if(win){
+   function relative(file){
+    const rel=path.relative(path.dirname(bin),file);
+    const cmd=path.isAbsolute(rel)?rel:'%~dp0'+rel;
+    if(/[^\x00-\x7F]/.test(cmd)&&/^[\x00-\x7F]*$/.test(file))return file;
+    if(/[^\x00-\x7F]/.test(cmd))throw Error('Install Pacer in the default Programs folder to create the Windows command.');
+    return cmd;
+   }
+   // Keep batch source ASCII. The OS expands the launcher directory using
+   // the current user's native path. Read the exit command before disconnect.
+   // Some local shells can read their user command folder but cannot read
+   // the GUI installation. Use the system Node if present, else the bundled one.
+   const call='"%PACER_NODE%" "'+relative(commandFile)+'" %*';
+   return '@echo off\r\nrem Pacer local CLI\r\nsetlocal DisableDelayedExpansion\r\n'+
+    'set "PACER_NODE='+relative(node)+'"\r\n'+
+    'if exist "%ProgramFiles%\\nodejs\\node.exe" set "PACER_NODE=%ProgramFiles%\\nodejs\\node.exe"\r\n'+
+    'if /i "%~1"=="agents" if /i "%~2"=="disconnect" (\r\n(goto) 2>nul & '+call+'\r\n)\r\n'+call+'\r\n';
+  }
+  return '#!/bin/sh\n# Pacer local CLI\nELECTRON_RUN_AS_NODE=1 exec '+quote(node)+' '+quote(cli)+' "$@"\n';
+ }
+ function group(key){
+  const cmd=win?'cmd.exe /d /c call "'+bin+'" hook --host '+key:quote(bin)+' hook --host '+key;
+  const h=key==='claude'&&win?{type:'command',command:node,args:[cli,'hook','--host','claude'],timeout:3}:{type:'command',command:cmd,timeout:3};
+  return key==='antigravity'?{SessionStart:[h]}:{hooks:[h]};
+ }
+ function transformHook(key,original,remove,add){
+  if(original===null&&!add)return null;
+  const obj=parse(original);
+  const handler=g=>key==='antigravity'?g?.SessionStart?.[0]:g?.hooks?.[0];
+  const same=(a,b)=>!!b&&a?.type===b.type&&a?.command===b.command&&isDeepStrictEqual(a?.args,b.args);
+  const owned=h=>same(h,handler(remove));
+  const conflict=h=>same(h,handler(add));
+  if(key==='antigravity'){
+   let target=obj['pacer-usage'];
+   if(target&&!dict(target))throw Error('Unexpected Antigravity hook group.');
+   if(target&&remove&&Array.isArray(target.SessionStart)){
+    target.SessionStart=target.SessionStart.filter(h=>!owned(h));
+    if(!target.SessionStart.length)delete target.SessionStart;
+    if(!Object.keys(target).length)delete obj['pacer-usage'];
+   }
+   if(add){
+    if(obj['pacer-usage']&&!remove)throw Error('The Antigravity hook name is in use.');
+    target=obj['pacer-usage']??={};
+    if(target.SessionStart&&!Array.isArray(target.SessionStart))throw Error('Unexpected Antigravity hook format.');
+    target.SessionStart=[...(target.SessionStart??[]),handler(add)];
+   }
+  }else{
+   if(obj.hooks===undefined)obj.hooks={};
+   if(!dict(obj.hooks))throw Error('Unexpected hooks format in '+key+'.');
+   let groups=obj.hooks.UserPromptSubmit??[];
+   if(!Array.isArray(groups))throw Error('Unexpected prompt hook format in '+key+'.');
+   if(remove){
+    groups=groups.flatMap(g=>{
+     if(!Array.isArray(g?.hooks)||!g.hooks.some(owned))return [g];
+     const hooks=g.hooks.filter(h=>!owned(h));
+     return hooks.length?[{...g,hooks}]:[];
+    });
+   }
+   if(add){
+    if(groups.some(g=>g?.hooks?.some(conflict)))throw Error('An existing Pacer command is outside this installation.');
+    groups.push(add);
+   }
+   if(groups.length)obj.hooks.UserPromptSubmit=groups;
+   else delete obj.hooks.UserPromptSubmit;
+   if(!Object.keys(obj.hooks).length)delete obj.hooks;
+  }
+  if(remove){
+   const text=JSON.stringify(obj);
+   const old=handler(remove);
+   if(text.includes('hook --host '+key)||old?.args&&text.includes(JSON.stringify(old.args[0]).slice(1,-1))&&text.includes('"--host"'))
+    throw Error('A Pacer hook was manually changed. Review it before disconnecting.');
+  }
+  return JSON.stringify(obj,null,2)+'\n';
+ }
+ function detected(){
+  return Object.keys(clients).filter(k=>io.existsSync(path.dirname(path.join(home,clients[k][0]))));
+ }
+ function status(){
+  const info=parse(read(manifest)),connected=[],changed=[];
+  for(const key of Object.keys(clients)){
+   const row=info.profiles?.[key];
+   if(!row)continue;
+   const [guide,config]=clients[key].map(p=>path.join(home,p));
+   const hasGuide=read(guide)?.includes(row.block);
+   let hasHook=true;
+   if(row.group){
+    const obj=parse(read(config));
+    hasHook=key==='antigravity'?isDeepStrictEqual(obj['pacer-usage'],row.group):
+     !!obj.hooks?.UserPromptSubmit?.some(g=>isDeepStrictEqual(g,row.group));
+   }
+   if(hasGuide&&hasHook)connected.push(key);else changed.push(key);
+  }
+  return {installed:!!info.launcher&&info.launcher===digest(read(bin)),connected,changed};
+ }
+ function configure(selected,alerts=true,enabled=true){
+  if(!Array.isArray(selected)||selected.some(k=>!Object.hasOwn(clients,k)))throw Error('Choose only supported local agents.');
+  const saved=read(manifest),previous=parse(saved);
+  if(saved&&previous.version!==1)throw Error('Unknown local agent installation. No profiles changed.');
+  if(!saved&&!enabled)return ()=>{};
+  const next={version:1,profiles:{}},staged=[],prior=read(bin);
+  const stage=(file,before,after)=>{
+   if(after!==null&&Buffer.byteLength(after)>limit)throw Error('A profile would be too large to restore. Nothing was replaced.');
+   if(before!==after)staged.push({file,before,after});
+  };
+  if(win){
+   next.commands={};
+   for(const name of cliFiles){
+    const file=path.join(root,'cli',name),current=read(file);
+    if(current!==null&&digest(current)!==previous.commands?.[name])throw Error('An unrelated file already uses a Pacer CLI path.');
+    const body=enabled?io.readFileSync(path.join(path.dirname(cli),name),'utf8'):null;
+    if(enabled)next.commands[name]=digest(body);
+    stage(file,current,body);
+   }
+  }
+  if(prior!==null&&digest(prior)!==previous.launcher)throw Error('Another program owns the Pacer command. Nothing was replaced.');
+  if(enabled){
+   const wrapper=commandLine();
+   next.launcher=digest(wrapper);
+   stage(bin,prior,wrapper);
+  }else stage(bin,prior,null);
+  for(const [key,paths] of Object.entries(clients)){
+   const old=previous.profiles?.[key],want=enabled&&selected.includes(key);
+   if(!want&&!old)continue;
+   const [guide,config]=paths.map(p=>path.join(home,p));
+   const current=read(guide),newline=current?.includes('\r\n')?'\r\n':'\n';
+   let base=current??'';
+   if(old?.block&&base.includes(old.block)){
+    const [left,right]=base.split(old.block);
+    if(base.indexOf(old.block)!==base.lastIndexOf(old.block))throw Error('Duplicate Pacer instructions. Review before reconnecting.');
+    base=left+(left&&right&&!left.endsWith('\n')&&!right.startsWith('\n')?newline:'')+right;
+   }
+   if(base.includes(start)||base.includes(end))throw Error('The Pacer section in '+key+' has local changes. Review it before reconnecting.');
+   const block=(base?(base.endsWith('\n')?newline:newline+newline):'')+instructions(platform).replaceAll('\n',newline)+newline;
+   const row={block,created:old?.created??current===null};
+   if(want)next.profiles[key]=row;
+   stage(guide,current,want?base+block:current===null||!base&&row.created?null:base);
+   if(!config)continue;
+   const add=want&&alerts?group(key):null;
+   if(!old?.group&&!add)continue;
+   const original=read(config);
+   let clean=original;
+   if(old?.group){
+    if(old.after===digest(original)){
+     if(old.before===null)clean=null;
+     else{
+      if(!/^[0-9a-f]{64}$/.test(old.before))throw Error('Invalid backup identifier.');
+      clean=read(path.join(backupDir,old.before));
+      if(digest(clean)!==old.before)throw Error('The local backup is missing or damaged.');
+     }
+    }else clean=transformHook(key,original,old.group,null);
+   }
+   const final=add?transformHook(key,clean,null,add):clean;
+   if(add){
+    row.group=add;row.before=digest(clean);row.after=digest(final);
+    if(clean!==null){
+     const backup=path.join(backupDir,row.before),existing=read(backup);
+     if(existing===null&&!staged.some(s=>s.file===backup))stage(backup,null,clean);
+     if(existing!==null&&clean!==existing)throw Error('The local profile backup is damaged.');
+    }
+   }
+   stage(config,original,final);
+  }
+  const keep=new Set(Object.values(next.profiles).map(p=>p.before).filter(Boolean));
+  for(const key of new Set(Object.values(previous.profiles??{}).map(p=>p.before).filter(Boolean))){
+   if(keep.has(key)||!/^[0-9a-f]{64}$/.test(key))continue;
+   const file=path.join(backupDir,key),text=read(file);
+   if(digest(text)===key)stage(file,text,null);
+  }
+  if(!enabled){
+   const report=path.join(root,'agent-status.local.json');
+   stage(report,read(report),null);
+  }
+  stage(manifest,saved,enabled?JSON.stringify(next,null,2)+'\n':null);
+  const done=[];
+  function rollback(){
+   const incomplete=[];
+   for(const s of done.splice(0).reverse()){
+    try{
+     const current=read(s.file);
+     if(current===s.after)write(s.file,s.before,current);
+     else if(s.after&&current?.includes(s.after))write(s.file,current.replace(s.after,()=>s.before||''),current);
+     else if(current!==s.before)throw Error('Changed by another editor.');
+    }catch{incomplete.push(path.basename(s.file))}
+   }
+   if(incomplete.length){
+    const recovery=path.join(root,'recovery-'+randomUUID()+'.json');
+    write(recovery,JSON.stringify({incomplete,previous,next}),null);
+    throw Error('Some agent files changed during rollback. A recovery record is available in the local Pacer directory.');
+   }
+  }
+  try{
+   for(const s of staged){write(s.file,s.after,s.before);done.push(s)}
+  }catch(e){rollback();throw e}
+  return rollback;
+ }
+ return {detected,configure,bin,status,installed:()=>{const info=parse(read(manifest));return !!info.launcher&&info.launcher===digest(read(bin))},disconnect:()=>configure([],false,false)};
+}
+function command(operation){
+ const links=linker();
+ if(operation==='disconnect')links.disconnect();
+ console.log(JSON.stringify(links.status()));
+ return 0;
+}
+module.exports={linker,clients,command};

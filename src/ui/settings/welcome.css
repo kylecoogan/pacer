@@ -1,0 +1,307 @@
+#settings{height:100dvh}
+#settings{display:grid;grid-template-rows:auto minmax(0,1fr) auto;--pad:clamp(18px,3.4vw,36px);--gap:clamp(14px,2.15vh,22px)}
+#settings>:is(header,footer){padding:14px var(--pad)}
+.setup-bar{border-bottom:1px solid var(--line);flex-wrap:wrap}
+
+
+#settings main{padding:var(--gap) var(--pad) calc(var(--gap) + 4px);overflow:auto;scroll-padding:12px;min-width:0}
+.setup-heading{margin-bottom:var(--gap)}
+.setup-heading h1{font-size:clamp(24px,3.1vw,32px);font-weight:710}
+.setup-heading p,.intro,.agent-explain p{color:var(--mut);font-size:.94em;line-height:1.47}
+.setup-heading p{font-size:1em;margin-top:5px}
+#settings main section{border-top:1px solid var(--line);padding:var(--gap) 0 0;margin:var(--gap) 0 0}
+#settings main section:first-of-type{margin-top:0}
+#settings h2{font-size:1.22em}
+#providers .muted{font-size:.9em}
+.intro{margin-top:4px}
+input[type=checkbox]{--check:var(--blue);appearance:none;display:grid;place-content:center;margin:0;width:17px;height:17px;background:transparent;border:1.5px solid var(--mut);border-radius:5px;flex-shrink:0;cursor:pointer;transition:background-color .12s ease-out,border-color .12s ease-out}
+input[type=checkbox]::before{content:'';width:11px;height:11px;background:var(--paper);clip-path:polygon(13% 48%,0 62%,38% 98%,100% 22%,86% 9%,37% 69%);opacity:0}
+input[type=checkbox]:checked{background:var(--check);border-color:var(--check)}
+input[type=checkbox]:checked::before{opacity:1}
+label:hover>input[type=checkbox]:not(:checked){border-color:var(--text)}
+.connection-list{margin-top:11px}
+.provider-row{display:grid;grid-template-columns:minmax(134px,18%) 1fr auto;align-items:center;min-height:56px;gap:10px;padding:9px 0}
+.provider-row+.provider-row{border-top:1px solid var(--line)}
+.provider-row>label,.toggle,.provider-status,.connect-actions,.clients,.agent-providers,#notice{display:flex;align-items:center;gap:.7em}
+.provider-row>label,.toggle{cursor:pointer}
+.provider-row>label{padding:7px 0;gap:1em}
+.provider-row .provider-name{font-size:1.12em}
+.provider-row input[type=checkbox]{--check:var(--ink)}
+.provider-status{font-size:.92em;color:var(--mut);gap:7px}
+.provider-status[data-state=connected]{color:var(--ok)}
+.provider-status:is([data-state=failed],[data-state=signin],[data-state=paused],[data-state=stale]){color:var(--warning)}
+.connect-actions{justify-content:flex-end;gap:6px}
+.connect-actions button{padding:7px 10px;font-size:.9em;border-radius:8px;min-height:32px}
+.connect-actions .secondary{background:var(--raised);min-width:84px}
+.connect-actions button:hover{border-color:var(--mut)}
+.connect-actions .learn{color:var(--mut)}
+.connect-actions .learn svg,.icon-only svg{width:14px;height:14px}
+.connect-actions .icon-only{min-width:32px;background:none;color:var(--mut)}
+.schedule,.day-row,.agent-grid,.agent-choices{display:grid;gap:12px;margin-top:11px}
+.schedule{grid-template-columns:2.2fr 1fr 1fr}
+.schedule label,.day,.choice{display:grid;min-width:0;font-size:.91em;font-weight:560;gap:5px;color:var(--text)}
+select{background:var(--card);border:1px solid var(--line);padding:.58em .7em;min-width:0;width:100%;border-radius:9px;font:inherit;cursor:pointer;line-height:1.3}
+select:hover{border-color:var(--mut)}.choice select{font-weight:500}
+.week .segments button{padding:.4em .85em}
+.day-row{grid-template-columns:repeat(7,minmax(0,1fr));gap:10px}
+.day{gap:8px;font-size:.92em}
+.day>.line{gap:4px}
+.day output{font-size:.95em;font-weight:580;color:var(--blue)}
+.day select{padding-inline:6px}
+.day-track{background:var(--line);border-radius:6px;height:5px;overflow:hidden}
+.day-track span{display:block;height:100%;background:var(--blue);border-radius:inherit}
+.day[data-off=true] output,.day[data-off=true] select{color:var(--mut)}
+#settings footer{background:var(--paper);border-top:1px solid var(--line);gap:10px;justify-content:end}
+footer button{flex-shrink:0}
+#notice{margin-right:auto;color:var(--mut);font-size:.93em}
+#notice>svg{color:var(--ok)}
+#notice:is(.attention,.error)>svg,.attention,.error{color:var(--warning)}
+#notice.error,#notice.error>svg{color:var(--error)}
+.switch{flex-shrink:0;position:relative;display:block;cursor:pointer}
+.switch input{opacity:0;position:absolute;inset:0;width:100%;height:100%}
+.switch span{display:block;background:var(--raised);border:1px solid var(--line);border-radius:30px;padding:3px;width:46px;height:26px}
+.switch span:before{content:'';display:block;background:var(--mut);width:18px;height:18px;border-radius:100%}
+.switch input:checked+span{background:var(--blue)}
+.switch span,.switch span:before{transition:background-color .14s ease-out,transform .16s cubic-bezier(.2,.7,.2,1)}
+.switch input:checked+span:before{background:var(--paper);transform:translateX(20px)}
+.switch input:focus-visible+span{outline:3px solid var(--focus);outline-offset:3px}
+.clients,.agent-providers{flex-wrap:wrap;margin:12px 0;gap:8px 14px}
+.toggle{font-size:.95em}
+.toggle input{width:16px;height:16px}
+.clients .toggle,.agent-providers .toggle{padding:7px 5px 7px 0}
+.toggle small{color:var(--mut)}
+.agent-grid{grid-template-columns:1.18fr 1fr;gap:24px;align-items:start}
+.agent-grid h3{margin-top:12px}
+.agent-choices{grid-template-columns:1fr 1fr;margin-bottom:10px}
+/* The fifth control shares the two columns above it. */
+.agent-choices .choice:last-child{grid-template-columns:subgrid;column-gap:normal;align-items:center;grid-column:1/-1}
+
+.agent-providers{margin-top:6px}.agent-providers .provider-name{font-size:1em}
+.preview-advice,.agent-explain{padding-block:8px}
+.preview-advice .line{align-items:center}
+.preview-advice h3{margin:0}
+.preview-advice select{width:auto;font-size:.9em}
+.preview-advice .segments{margin-top:12px;max-width:100%}
+.preview-advice .segments button{font-size:.85em;padding:7px 9px}
+#advice{display:grid;gap:5px;padding:3px 0 3px 15px;border-left:3px solid var(--blue);margin-top:20px}
+#advice small,#advice p{color:var(--mut)}#advice p{font-size:.94em}
+#advice strong{font-size:1.39em;line-height:1.2;letter-spacing:-.04em}
+details{margin-top:15px;cursor:auto}summary{cursor:pointer;color:var(--blue);min-height:30px;padding-block:5px}
+code{font-size:.94em;overflow-wrap:anywhere}
+#settings main .agent-explain{text-align:center;padding:clamp(24px,6vh,60px) 9%;display:grid;justify-items:center;gap:16px}
+.agent-explain svg{width:2.4em;height:2.4em;color:var(--blue)}
+.agent-explain code{background:var(--paper);border-radius:8px;padding:12px 16px}
+@media(max-height:839px){
+ #settings{--gap:12px}
+ #settings>:is(header,footer){padding-block:10px}
+ .provider-row{min-height:47px;padding-block:5px}
+ .setup-heading h1{font-size:25px}
+ .setup-heading p{font-size:13px}
+ .intro{margin-top:2px}.connection-list,.schedule,.day-row{margin-top:8px}
+ .day{gap:5px}.agent-choices{gap:9px}.clients{margin-block:8px}
+}
+@media(max-width:850px){
+ .day-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+ .week>.line{flex-wrap:wrap}.provider-row{grid-template-columns:126px minmax(125px,1fr) auto;padding-inline:10px}
+ .provider-row .connect-actions{gap:4px;flex-wrap:wrap}
+ .connect-actions:has(.google){grid-column:2/-1}
+ .agent-grid{grid-template-columns:1fr}
+}
+@media(max-width:690px){
+ #settings{font-size:13px}
+ #settings{--pad:14px}
+ .provider-row{grid-template-columns:138px 1fr;gap:3px}
+ .provider-status{grid-row:2;grid-column:1/-1;margin-bottom:7px}
+ .connect-actions:has(.google){grid-column:2}
+ .connect-actions button{padding:6px 8px}
+ .schedule{grid-template-columns:1.6fr 1fr 1fr}
+ .day-row{gap:12px}
+ .setup-bar .segments button{padding-inline:8px}
+ #settings footer{gap:7px}
+}
+@media(max-width:480px){
+ .setup-bar{flex-wrap:wrap}
+ .day-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .schedule{grid-template-columns:1fr 1fr}
+ .schedule label:first-child{grid-column:1/-1}
+ #settings footer{flex-wrap:wrap}
+ #notice{width:100%}
+}
+
+#settings.preferences[data-embedded=true]{--pad:clamp(18px,3vw,56px);font-size:clamp(14px,1.05vw,17px)}
+#settings .setup-heading h1:focus{outline:none}
+#settings .setup-bar{gap:8px 16px}
+
+#settings .setup-bar .back-home{font-size:1em;gap:8px;min-height:36px;padding:4px 8px;margin-left:-8px}
+.preview-title{font-weight:640;letter-spacing:-.02em;color:var(--blue);padding-left:15px;border-left:1px solid var(--line)}
+#settings .preview-message{color:var(--blue);font-size:.92em;margin:0 0 .6em;grid-column:1/-1}
+#settings main:has(.preview-message):has(.key-row){grid-template-rows:auto auto 1fr}
+.week-actions{gap:2px 12px;flex-wrap:wrap}
+#customize-days{font-size:.92em;color:var(--blue);min-height:28px;padding:3px 6px}
+#settings .intro{line-height:1.45}
+#settings .provider-status{min-width:0}
+#settings .day-row{padding-bottom:2px}
+#settings .day-track{height:6px}
+#settings .segments{max-width:100%;flex-wrap:wrap}
+#settings :is(.provider-row,.agent-grid,.agent-choices,.preview-advice)>*{min-width:0}
+#settings .preview-advice .line{flex-wrap:wrap}
+#settings .back-home:focus-visible{outline-offset:1px}
+.inline-error{padding:24px}
+@media(min-width:851px){
+ #settings .agent-grid{gap:clamp(22px,3vw,44px)}
+ #settings .agent-grid>div+div{border-left:1px solid var(--line);padding-left:clamp(15px,2vw,32px)}
+ #settings .preview-advice{padding-top:0}
+}
+@media(max-width:800px){
+ #settings .setup-bar nav button svg{display:none}
+ #settings .setup-bar nav button{padding-inline:7px}
+ #settings .setup-bar .preview-title{border-left:0;padding:0}
+ #settings .setup-bar{gap:4px 10px}
+ #settings .setup-bar nav{margin-left:0}
+}
+@media(max-width:690px){
+ #settings[data-embedded=true]{--pad:14px;font-size:13px}
+ #settings .setup-bar nav{width:100%;justify-content:space-between}
+ #settings .setup-bar nav button{flex:1;white-space:nowrap;font-size:.9em;padding:6px 4px}
+ #settings .week>.line,.agent-choices .choice:last-child{flex-wrap:wrap}
+ #settings .schedule{gap:8px}
+ #settings .preview-advice .segments button{padding-inline:7px}
+}
+@media(max-width:540px){
+ #settings .provider-row{padding-inline:0}
+ #settings .agent-choices{grid-template-columns:1fr}
+ #settings .setup-bar nav button{white-space:normal}
+ #settings .week .segments button{padding-inline:7px}
+ #settings footer{flex-wrap:wrap}
+ #notice{width:100%}
+ #settings .day-row{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+
+/* Settings occupies the monitor. The compact standalone settings window
+   keeps horizontal navigation until there is room for a separate column. */
+.preferences .nav-heading{display:none}
+.preferences .settings-links{display:flex;align-items:center;gap:8px}
+.preferences .settings-links button{
+ min-height:39px;justify-content:flex-start;font-size:.96em;color:var(--mut);
+ padding:.64em .84em;border-radius:0;border-bottom:2px solid transparent;gap:.65em
+}
+.preferences .settings-links button[aria-pressed=true]{border-bottom-color:var(--blue);color:var(--blue)}
+.preferences .settings-links button i{display:inline-block;background:var(--ok);width:7px;height:7px;border-radius:50%}
+.preferences .settings-links button svg{width:1.18em;height:1.18em}
+.preferences .setup-heading h1{letter-spacing:-.045em}
+.preferences .preview-advice .segments{flex-wrap:wrap}
+.preferences .preview-advice .segments button{min-height:33px}
+.preferences #advice p{line-height:1.56}
+.preferences #advice small{font-size:.94em}
+.preferences .agent-disclosure{max-width:95ch}
+.preferences .setup-heading p{max-width:86ch}
+@media(min-width:1100px){
+ #settings.preferences[data-embedded]{
+  --rail:clamp(230px,17.5vw,332px);--pad:clamp(26px,3.2vw,66px);--gap:clamp(17px,2.65vh,34px);
+  max-width:2080px;margin:auto;grid-template-columns:var(--rail) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr) auto;
+ }
+ #settings.preferences[data-embedded] .setup-bar{
+  display:flex;flex-direction:column;align-items:stretch;justify-content:start;gap:0;
+  grid-column:1;grid-row:1/-1;border:0;border-right:1px solid var(--line);flex-wrap:nowrap;
+  padding:clamp(19px,3vh,42px) clamp(16px,1.7vw,36px);overflow:auto
+ }
+ .preferences .nav-heading{display:block;color:var(--mut);font-weight:620;font-size:.92em;margin:clamp(30px,6vh,90px) 0 14px .9em}
+ #settings.preferences .setup-bar .back-home{align-self:start;font-size:1.02em;padding:8px 12px;margin:0 0 0 -.25em;min-height:44px}
+ .preferences .settings-links{display:flex;flex-direction:column;gap:.6em;align-items:stretch}
+ .preferences .settings-links button{border:0;border-left:3px solid transparent;padding:.87em .82em;min-height:48px;gap:.87em}
+ .preferences .settings-links button i{margin-left:auto}
+ .preferences .settings-links button[aria-pressed=true]{border-left-color:var(--blue);background:color-mix(in srgb,var(--blue) 8%,transparent)}
+ #settings.preferences main{padding:clamp(21px,3.8vh,54px) var(--pad) calc(var(--gap) + 12px)}
+ #settings.preferences .setup-heading h1{font-size:clamp(30px,2.05vw,44px)}
+ .preferences .setup-heading p{margin-top:.6em;line-height:1.5}
+ #settings.preferences .agent-grid{grid-template-columns:minmax(0,1.17fr) minmax(0,1fr);gap:clamp(24px,3vw,64px)}
+ #settings.preferences .agent-grid>div+div{padding-left:clamp(24px,3vw,64px)}
+ .preferences .clients{gap:12px 2.35em;margin-block:1.05em}
+ .preferences .agent-providers{gap:1em 2.05em;margin-bottom:.9em}
+ .preferences .toggle{min-height:29px}
+ .preferences .toggle input{width:18px;height:18px}
+ .preferences select{min-height:42px;padding-inline:.8em}
+ .preferences .agent-choices{gap:1.18em 1.25em;margin:1.1em 0}
+ .preferences .choice{font-size:.94em;gap:.48em}
+ .preferences .intro{margin-top:.48em;line-height:1.5}
+ .preferences .agent-grid h3.allowed-label{margin-top:1.4em}
+ .preferences .preview-advice h3{font-size:1.15em}
+ .preferences .preview-advice .segments{margin-block:1.25em .3em;max-width:100%}
+ .preferences .preview-advice .segments button{font-size:.9em;padding:.66em .84em}
+ .preferences #advice{padding-left:1.35em;gap:10px}
+ .preferences #advice strong{font-size:1.58em}
+ .preferences details{margin-top:1.2em}
+ #settings.preferences footer{padding-block:clamp(15px,2.1vh,28px);gap:14px}
+ #settings.preferences footer button{min-height:43px;padding-inline:1.35em}
+ .preferences .connection-list,.preferences .schedule,.preferences .day-row{margin-top:1.1em}
+ .preferences .provider-row{min-height:clamp(60px,7.1vh,85px);gap:28px}
+ .preferences .provider-row>label{font-size:1.07em}
+ .preferences .connect-actions button{min-height:40px}
+ .preferences .schedule,.preferences .day-row{column-gap:clamp(12px,1.3vw,28px)}
+ .preferences .schedule label,.preferences .day{font-size:.96em;gap:10px}
+ .preferences .day-track{height:7px}
+ .preferences .week .segments button{padding-block:.64em;font-size:.94em}
+ #settings.preferences main:has(.key-row){column-gap:4vw;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ #settings.preferences main .test-keys{border-left:1px solid var(--line);padding-left:3vw;gap:1.7em}
+ .preferences .sample-desktop{width:min(100%,475px)}
+ .preferences .key-demo{width:100%;gap:1.8em}
+ .preferences .try-copy{max-width:35ch}
+ .preferences .key-row{gap:1em 1.3em;padding-block:clamp(23px,3.8vh,52px)}
+ .preferences .key-row .intro{max-width:46ch}
+ .preferences .key-buttons .record{min-height:46px}
+ .preferences .key-row .key-glyph{background:none}
+}
+@media(min-width:1100px) and (max-width:1360px){
+ #settings.preferences .agent-grid{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
+ .preferences .preview-advice .segments button{padding:.52em .6em;font-size:.86em}
+ .preferences .clients{gap:9px 1.5em}
+ .preferences .agent-choices{gap:12px}
+ .preferences .day-row{column-gap:12px}
+}
+@media(min-width:1100px) and (max-height:854px){
+ #settings.preferences[data-embedded]{--gap:15px}
+ #settings.preferences main{padding-block:18px}
+ .preferences .intro,.preferences .setup-heading p{margin-top:.28em}
+ .preferences .clients{margin-block:9px}
+ .preferences .agent-choices{gap:10px 15px;margin-block:10px}
+ .preferences .choice{gap:5px}
+ .preferences .agent-grid h3.allowed-label{margin-top:12px}
+ .preferences select{min-height:36px}
+ .preferences .agent-providers{margin-block:5px}
+ #settings.preferences footer{padding-block:10px}
+}
+@media(max-width:790px){
+ .preferences .settings-links{gap:2px;flex-wrap:wrap}
+ .preferences .settings-links button{font-size:.91em;padding:6px;min-height:36px}
+ .preferences .settings-links button svg{display:none}
+}
+@media(max-width:599px){
+ .preferences .settings-links{width:100%;justify-content:space-between}
+ .preferences .settings-links button{text-align:left;gap:4px}
+}
+
+/* The local agents page fits a 1080p monitor without scrolling. */
+@media(min-width:1100px) and (min-height:855px){
+ #settings.preferences[data-embedded][data-section=agents]{--gap:clamp(15px,2.05vh,30px)}
+ .preferences[data-section=agents] .agent-choices{margin-block:.8em}
+ .preferences .agent-grid h3.allowed-label{margin-top:1.05em}
+}
+.agent-disclosure{margin-top:.5em}
+@media(min-width:1100px) and (max-height:854px){.preferences[data-section=agents] .agent-choices{margin-block:6px}}
+/* Finish pass. The rule under the heading spans both columns, so the shortcut
+   list and its test area no longer meet in a broken corner. */
+#settings main .agent-grid>div>h2+.intro{margin-top:.3em;max-width:58ch}
+.preferences .preview-advice h3{font-size:1.22em}
+.preferences .preview-advice .line select{margin-block:-9px}
+#settings.preferences main:has(.key-row) .setup-heading{border-bottom:1px solid var(--line);padding-bottom:var(--gap);margin-bottom:0}
+#settings.preferences main:has(.key-row) section{border-top:0}
+#settings.preferences .key-row:first-child{padding-top:4px}
+#settings.preferences #key-message{margin-top:.4em}
+.preferences .settings-links button:focus-visible{outline-offset:-3px}
+@media(forced-colors:active){
+ input[type=checkbox]{appearance:auto}
+ input[type=checkbox]::before{display:none}
+ .switch input:checked+span{forced-color-adjust:none;background:Highlight}
+ .switch input:checked+span:before{background:HighlightText}
+}

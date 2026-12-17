@@ -1,0 +1,11 @@
+/* Horizontal report-level guides and ideal-time crossings. No animation or timers. */
+.usage-guide{--usage-guide-color:#006357;--usage-guide-bg:#f5fafb;pointer-events:none}
+.usage-level-guide{fill:none;stroke:var(--usage-guide-color);stroke-width:1.8;stroke-linecap:round;stroke-dasharray:1 4}
+.usage-ideal-crossing{fill:var(--usage-guide-bg);stroke:var(--usage-guide-color);stroke-width:2;stroke-linejoin:round}
+.usage-guide-leader{fill:none;stroke:var(--usage-guide-color);stroke-width:1}
+.usage-guide-box{fill:var(--usage-guide-bg);stroke:var(--usage-guide-color);stroke-width:.65}
+.usage-guide .usage-guide-label{fill:var(--usage-guide-color);font-family:Segoe UI,Arial,sans-serif;font-weight:600}
+:root[data-theme=dark] .usage-guide,.chart-plot .usage-guide{--usage-guide-color:#81e7d5;--usage-guide-bg:#182b42}
+:root[data-theme=dark] .claude .usage-guide{--usage-guide-bg:#362720}
+
+.usage-level-guide,.usage-ideal-crossing,.usage-guide-leader{vector-effect:non-scaling-stroke}

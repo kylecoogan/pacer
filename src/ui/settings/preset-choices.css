@@ -1,0 +1,8 @@
+/* Five pace choices share one continuous list. The line below it keeps its
+   height for every choice, so the options stay under the pointer. */
+.pace-picker{min-width:0;width:100%}
+.pace-hours{display:flex;flex-wrap:wrap;align-items:center;gap:0 .9em;min-height:44px;margin-top:.35em;padding-inline:.25em;color:var(--mut);font-size:.94em;line-height:1.4}
+.pace-hours button{min-height:44px;padding:0 .3em;font-size:1em;color:var(--blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:.25em}
+.pace-hours button:not(:disabled):hover{color:var(--blue);text-decoration-color:currentColor}
+#settings.onboarding .pace-choices button{min-height:0;padding-block:clamp(.4em,1.15vh,.78em)}
+.preferences .guide-editor .pace-choices button{padding-block:.56em}
