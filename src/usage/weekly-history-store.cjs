@@ -72,12 +72,14 @@ class History{
   const c=Series.cycle(name,latest,{timezone:'America/Los_Angeles',startHour:8,endHour:24});
   return {limitId:latest.limitId,slot:latest.slot,startAt:latest.startAt,resetAt:latest.resetAt,numeric:false,weeklyCycle:c,weeklyAllowances:this.allowances?.forCycle(name,c)||[],weeklyAllowanceError:this.allowances?.error,weeklySamples:Series.rows(name,records,c),weeklyHistory:{retention:'Genuine source observations retained locally for up to eight weeks.',error:this.error||this.sourceError,origin:'Saved quota history; current budget unconfirmed'}};
  }
- // The waking days that end in the last `days` days, per provider, with each day's budget and the weekly
- // percentage used in it, as the dashboard's daily chart computes them. Covers every weekly cycle those days
- // touch, so the previous week's days are included. Days still to come are left out.
- daily(schedule,now=Date.now(),days=8){
+ // The waking days that end in the last `days` days, for each of the given providers (the ones Pacer reads),
+ // with each day's budget and the weekly percentage used in it, as the dashboard's daily chart computes them.
+ // Covers every weekly cycle those days touch, so the previous week's days are included. Days still to come
+ // are left out.
+ daily(schedule,providers,now=Date.now(),days=8){
+  if(!Array.isArray(providers))throw Error('Pass the providers Pacer reads.');
   const since=now-days*86400000,round=n=>Number.isFinite(n)?Number(n.toFixed(4)):null,out=[];
-  for(const name of ['Codex','Claude','Gemini']){
+  for(const name of providers){
    const rows=[...this.records.values()].filter(r=>r.provider===name&&Series.time(r.observedAt)<=now),latest=new Map();
    for(const r of rows){const key=Series.cycleKey(r),seen=latest.get(key);if(!seen||Series.time(r.observedAt)>Series.time(seen.observedAt))latest.set(key,r);}
    for(const last of latest.values()){

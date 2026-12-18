@@ -396,9 +396,11 @@ async function welcome(){
  assert.equal(fromApp('settings/setup.cjs').validate(saves.at(-1)).agents.handoff,'proceed');
  w.destroy();
  // Reopened with a saved token: the token is never shown back, and an unchanged save sends no team settings.
- session={...fresh,...saved,team:{enabled:true,server:'http://127.0.0.1:8787',member:'alice',hasToken:true}};
+ session={...fresh,...saved,team:{enabled:true,server:'http://127.0.0.1:8787',member:'alice',hasToken:true,problem:'The team server refused this member token.'}};
  {const ui=await create(950,828);
   await ui.click('#team-page');
+  // A refusal from the team server shows on the Team page.
+  assert.match(await ui.js('document.getElementById("team-problem").innerText'),/refused this member token.*stopped sending/s);
   assert.equal(await ui.js('document.getElementById("team-token").value'),'');
   assert.match(await ui.js('document.getElementById("team-token").placeholder'),/Saved/);
   assert.equal(await ui.js('document.documentElement.innerHTML.includes('+JSON.stringify(memberToken)+')'),false);
@@ -569,10 +571,15 @@ async function journey(){
  const Setup=fromApp('settings/setup.cjs');
  let saved=Setup.load(file),persisted=0;
  const hotkeys=fromApp('settings/shortcuts.cjs').controller({os:require('electron').globalShortcut,watch:()=>()=>{},show(){},hide(){},toggle(){}});
+ // Team mode through the real save path: the setup window's IPC, then the app's team sharer, with every team
+ // file in a temporary home inside this test's own profile and a made-up token. No request leaves the test.
+ const teamHome=path.join(folder,'team-home'),sends=[];
+ const share=fromApp('team/team-share.cjs').sharer({home:teamHome,settle:0,fetch:async(url,init)=>{sends.push({url,init});return new Response('{"ok":true}',{status:200})}});
+ const command={node:process.execPath,cli:path.join(root,'agents','agent-cli.cjs')};
  const wizard=fromApp('setup-window.cjs')({
   hotkeys,resumeKeys:()=>hotkeys.resume(),
-  getSettings:()=>({...saved,agentInfo:{detected:[],connected:[]},theme:'dark'}),
-  apply(value){hotkeys.set(value.shortcuts);saved=Setup.save(file,value);persisted++},
+  getSettings:()=>({...saved,agentInfo:{detected:[],connected:[]},team:share.view(),theme:'dark'}),
+  apply:share.applying(value=>{hotkeys.set(value.shortcuts);saved=Setup.save(file,value);persisted++},command),
   check:async name=>name==='Codex'?'connected':name==='Gemini'?'unavailable':'signin'
  });
  async function open(page='usage'){
@@ -608,8 +615,26 @@ async function journey(){
  assert.equal(await reopened.js('document.querySelector("#day-Sun").value'),'0.5');
  await reopened.click('#even');
  await reopened.click('#cancel');assert.equal(await reopened.result,false);
- assert.equal(persisted,1);assert.deepEqual(Setup.load(file),saved);hotkeys.dispose();
- console.log('PASS actual setup IPC, OS keyboard event, save, restart from disk, cancel with intact schedule');
+ assert.equal(persisted,1);assert.deepEqual(Setup.load(file),saved);
+ // Team page: turn team mode on and save through the real IPC path.
+ const token='made-up-member-token-journey01';
+ const result=wizard.open(undefined,'team');
+ const w=BrowserWindow.getAllWindows()[0],js=text=>w.webContents.executeJavaScript(text);
+ for(let i=0;i<60&&!await js('!!document.querySelector("#team-enabled")').catch(()=>false);i++)await pause(60);
+ const type=async(selector,value)=>{await js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,'+JSON.stringify(value)+');el.dispatchEvent(new Event("input",{bubbles:true}))})()');await pause(40)};
+ await js('document.querySelector("#team-enabled").click()');await pause(70);
+ await type('#team-server','https://team.example');await type('#team-member','alice');await type('#team-token',token);
+ await js('document.querySelector("#save").click()');
+ assert.equal(await result,true,'the window closes after a saved team change');
+ assert.equal(persisted,2,'the other settings were saved too');
+ assert.deepEqual(share.view(),{enabled:true,server:'https://team.example',member:'alice',hasToken:true,problem:''});
+ const files=fs.readdirSync(teamHome,{recursive:true}).map(f=>path.join(teamHome,f)).filter(f=>fs.statSync(f).isFile());
+ assert.ok(files.some(f=>f.endsWith('pacer.cmd')),'saving team mode installs the pacer command');
+ for(const f of [...files,file])assert.ok(!fs.readFileSync(f,'latin1').includes(token),'no plain-text token in '+f);
+ assert.equal(await fromApp('team/team.cjs').team({home:teamHome}).token.readAsync(),token);
+ assert.equal(sends.length,0,'saving sends nothing');
+ hotkeys.dispose();
+ console.log('PASS actual setup IPC, OS keyboard event, save, restart from disk, cancel with intact schedule, team settings through the real save path');
 }
 async function live(){
  const {w,js,until,wc}=makeWindow('preload.cjs');

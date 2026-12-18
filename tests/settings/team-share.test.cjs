@@ -7,7 +7,10 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {fixture}=require('../fixtures/weighted-fixtures.cjs');
 const app=path.resolve(__dirname,'../../build/app');
 const {sharer,snapshot}=require(path.join(app,'team/team-share.cjs'));
-const {team}=require(path.join(app,'team/team.cjs'));
+const {team,buildSnapshot}=require(path.join(app,'team/team.cjs'));
+const {report}=require(path.join(app,'agents/agent-export.cjs'));
+const {create:bridge}=require(path.join(app,'agents/agent-bridge.cjs'));
+const {plan}=require(path.join(app,'agents/agent-advice.cjs'));
 const {startServer}=require('../../server/local.cjs');
 const windows=process.platform==='win32';
 const adminToken='made-up-admin-token-0123456789',memberToken='made-up-member-token-abc123';
@@ -15,6 +18,7 @@ const {History}=require(path.join(app,'usage/weekly-history-store.cjs'));
 const Setup=require(path.join(app,'settings/setup.cjs'));
 const hour=3600000,day=24*hour,minute=60000;
 const schedule={timezone:'America/Los_Angeles',startHour:8,endHour:24,weekdayWeights:[1,1,1,1,1,1,1]};
+const command={node:process.execPath,cli:path.join(app,'agents','agent-cli.cjs')};
 
 function tempHome(t){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer share test '));
@@ -37,9 +41,9 @@ function settings(agents={}){
 }
 
 test('the snapshot carries every provider Pacer reads, the preferences with the handoff setting, and 8 days of daily history',t=>{
- const home=tempHome(t),now=Math.floor(Date.now()/minute)*minute;
+ const home=tempHome(t),now=Math.floor(Date.now()/minute)*minute,s=settings();
  const dashboard=['Codex','Claude','Gemini'].map(n=>fixture(n==='Gemini'?'Claude':n,'weighted',now)).map((d,i)=>i===2?{...d,name:'Gemini'}:d);
- const body=snapshot({settings:settings(),dashboard,history:claudeHistory(home,now).daily(schedule,now),now});
+ const body=snapshot({report:bridge({home}).full(s,dashboard,now),history:claudeHistory(home,now).daily(schedule,s.providers,now)});
  assert.equal(body.version,1);
  assert.equal(body.reportedAt,new Date(now).toISOString());
  const {report,history}=body.data;
@@ -63,16 +67,48 @@ test('the snapshot carries every provider Pacer reads, the preferences with the 
  assert.ok(Buffer.byteLength(JSON.stringify(body))<=64*1024);
 });
 
+test('daily history follows the providers Pacer reads',t=>{
+ const home=tempHome(t),now=Math.floor(Date.now()/minute)*minute,history=claudeHistory(home,now);
+ assert.deepEqual(history.daily(schedule,['Codex'],now),[]);
+ assert.ok(history.daily(schedule,['Claude'],now).length>=8);
+ assert.throws(()=>history.daily(schedule,undefined,now),/providers/);
+});
+
 test('history is trimmed, oldest days first, so the snapshot stays within 64 KB',()=>{
  const now=Date.parse('2027-10-13T20:00:00Z'),dashboard=['Codex','Claude'].map(n=>fixture(n,'weighted',now));
  const history=Array.from({length:2000},(_,i)=>({provider:'Claude',day:'d'+i,start:new Date(now-(2000-i)*minute).toISOString(),
   end:new Date(now-(1999-i)*minute).toISOString(),weekResetAt:new Date(now+day).toISOString(),budget:10,used:5,status:'complete'}));
- const body=snapshot({settings:settings(),dashboard,history,now});
+ const full=report(dashboard,settings().agents,now);
+ assert.throws(()=>buildSnapshot({report:full,history}),{code:'too_large'});
+ const body=snapshot({report:full,history});
  const size=Buffer.byteLength(JSON.stringify(body));
  assert.ok(size<=64*1024&&size>48*1024,'fills most of the limit: '+size);
  assert.ok(body.data.history.length<2000);
  assert.equal(body.data.history.at(-1).day,'d1999','the newest day is kept');
  assert.deepEqual(body.data.report.accounts.map(a=>a.name),['Codex','Claude'],'the report is never trimmed');
+});
+
+test('a reading that leaves out a session limit at 0 cannot tell teammates there is room, with agent access off or on',t=>{
+ const now=Date.parse('2027-10-13T20:00:00Z'),later=now+10000,options={provider:'Claude',mode:'autonomous'};
+ const run=(home,agents)=>{
+  const s=settings({enabled:agents,allowed:['Codex','Claude']}),dashboard=['Codex','Claude'].map(n=>fixture(n,'weighted',now));
+  const integration=bridge({home,...command});
+  if(agents)require(path.join(app,'agents/agent-links.cjs')).linker({home}).configure([],false);
+  const claude=dashboard[1],session=claude.windows.find(w=>w.slot==='five_hour');
+  session.remaining=0;
+  integration.update(s,dashboard,now);
+  assert.equal(plan(integration.full(s,dashboard,now),options,now).action,'pause');
+  claude.windows=claude.windows.filter(w=>w!==session);
+  integration.update(s,dashboard,later);
+  const team=snapshot({report:integration.full(s,dashboard,later)}).data.report;
+  assert.equal(team.accounts.find(a=>a.name==='Claude').session.left,0);
+  assert.ok(['verify','pause'].includes(plan(team,options,later).action));
+  return {integration,s,dashboard};
+ };
+ run(tempHome(t),false);
+ // With agent access on, the local agent report keeps its behaviour and agrees with the team snapshot.
+ const {integration,s,dashboard}=run(tempHome(t),true);
+ assert.equal(integration.info(s,dashboard,later).report.accounts.find(a=>a.name==='Claude').session.left,0);
 });
 
 // A fetch that records every call and answers like the sync server would.
@@ -81,26 +117,36 @@ function recorder(answer=()=>new Response(JSON.stringify({ok:true}),{status:200}
  const fetch=async(url,init)=>{calls.push({url,init});return answer(url,init)};
  return {calls,fetch};
 }
-const source=now=>({settings:settings(),dashboard:['Codex','Claude'].map(n=>fixture(n,'weighted',now)),history:[]});
+// A stand-in for the protected token store whose read can be held open.
+function secrets(saved=null){
+ let open;
+ const store={saved,reads:0,hold(){store.gate=new Promise(r=>open=r)},release(){open()},
+  // A read returns what was saved when it started, as decrypting a blob read from disk would.
+  async readAsync(){store.reads++;const value=store.saved;await store.gate;return value},async saveAsync(v){store.saved=v}};
+ return store;
+}
+const source=(names=['Codex','Claude'])=>now=>({report:report(names.map(n=>fixture(n,'weighted',now)),settings().agents,now),history:[]});
+const both=source();
+const sent=call=>JSON.parse(call.init.body);
 
 test('with team mode off, readings make no network call and write nothing',{skip:!windows},async t=>{
  const home=tempHome(t),net=recorder(),now=Date.now();
- const fresh=sharer({home,fetch:net.fetch});
- for(let i=0;i<5;i++)assert.equal(fresh.reading(source,now+i*2*minute),null);
+ const fresh=sharer({home,fetch:net.fetch,settle:0});
+ for(let i=0;i<5;i++)assert.equal(fresh.reading(both,now+i*2*minute),null);
  assert.equal(fs.existsSync(path.join(home,'.pacer')),false,'a new user has no team files');
  // A member who has set up team mode and switched it off: address, name and token are all saved.
  const tm=team({home});
  tm.saveSettings({enabled:false,server:'https://team.example',member:'alice'});
  tm.token.save(memberToken);
  const before=fs.readdirSync(path.join(home,'.pacer')).sort();
- const off=sharer({home,fetch:net.fetch});
- for(let i=0;i<5;i++)assert.equal(off.reading(source,now+i*2*minute),null);
+ const off=sharer({home,fetch:net.fetch,settle:0});
+ for(let i=0;i<5;i++)assert.equal(off.reading(both,now+i*2*minute),null);
  assert.equal(net.calls.length,0);
  assert.deepEqual(fs.readdirSync(path.join(home,'.pacer')).sort(),before);
- assert.deepEqual(off.view(),{enabled:false,server:'https://team.example',member:'alice',hasToken:true});
+ assert.deepEqual(off.view(),{enabled:false,server:'https://team.example',member:'alice',hasToken:true,problem:''});
  // The same member with team mode on does send, so the recorder above would have seen a call.
  tm.saveSettings({enabled:true,server:'https://team.example',member:'alice'});
- assert.equal(await sharer({home,fetch:net.fetch}).reading(source,now),true);
+ assert.equal(await sharer({home,fetch:net.fetch,settle:0}).reading(both,now),true);
  assert.equal(net.calls.length,1);
 });
 
@@ -119,14 +165,20 @@ async function joined(t,{fetch}={}){
  tm.saveSettings({enabled:true,server:server.url,member:'alice'});
  tm.token.save(token);
  const logs=[];
- return {server,token,home,logs,share:sharer({home,fetch,log:m=>logs.push(m)})};
+ return {server,token,home,logs,share:sharer({home,fetch,log:m=>logs.push(m),settle:0})};
 }
 const received=async server=>(await call(server,'GET','/v1/snapshots/alice',adminToken)).snapshot;
+// Team mode on with a stand-in token store, for the timing cases.
+function member(t,{saved='made-up-saved-token-0001',settle=0,answer}={}){
+ const home=tempHome(t),net=recorder(answer),store=secrets(saved),logs=[];
+ team({home}).saveSettings({enabled:true,server:'https://team.example',member:'alice'});
+ return {home,net,store,logs,share:sharer({home,fetch:net.fetch,log:m=>logs.push(m),settle,secrets:store})};
+}
 
 test('with team mode on, a reading sends the snapshot to the sync server',{skip:!windows},async t=>{
  const {server,share,logs}=await joined(t),now=Date.now();
  assert.equal(await received(server),null);
- const pending=share.reading(source,now);
+ const pending=share.reading(both,now);
  assert.ok(pending instanceof Promise,'the send runs in the background');
  assert.equal(await pending,true);
  const got=await received(server);
@@ -137,50 +189,126 @@ test('with team mode on, a reading sends the snapshot to the sync server',{skip:
  assert.deepEqual(logs,[]);
 });
 
-test('the app sends at most once a minute, however often it reads',{skip:!windows},async t=>{
- const {server,share}=await joined(t),now=Date.now();
- const sent=[];
+test('the app sends at most once a minute, however often it reads',async t=>{
+ const {net,share}=member(t),now=Date.now();
+ const done=[];
  for(const at of [0,15,30,45,59,60,75,119,120].map(s=>now+s*1000)){
-  const pending=share.reading(source,at);
-  if(pending&&await pending)sent.push((at-now)/1000);
+  const pending=share.reading(both,at);
+  if(pending&&await pending)done.push((at-now)/1000);
  }
- assert.deepEqual(sent,[0,60,120]);
- assert.equal((await received(server)).reportedAt,new Date(now+120000).toISOString());
+ assert.deepEqual(done,[0,60,120]);
+ assert.equal(sent(net.calls.at(-1)).reportedAt,new Date(now+120000).toISOString());
  // A reading while a send is still in flight starts no second send.
- const first=share.reading(source,now+180000);
- assert.equal(share.reading(source,now+250000),null);
+ const first=share.reading(both,now+180000);
+ assert.equal(share.reading(both,now+250000),null);
  assert.equal(await first,true);
+});
+
+test('the send waits for the rest of the reading round and uses the latest readings',async t=>{
+ const {net,share}=member(t,{settle:60}),now=Date.now();
+ const pending=share.reading(source(['Codex']),now);
+ await new Promise(r=>setTimeout(r,20));
+ assert.equal(share.reading(both,now+20),null,'the readings of one round start one send');
+ assert.equal(await pending,true);
+ assert.equal(net.calls.length,1);
+ assert.deepEqual(sent(net.calls[0]).data.report.accounts.map(a=>a.name),['Codex','Claude']);
 });
 
 test('a network failure is logged quietly, never thrown, and the next due reading tries again',{skip:!windows},async t=>{
  let down=true;
  const flaky=async(url,init)=>{if(down)throw TypeError('fetch failed');return fetch(url,init)};
  const {server,share,logs,token}=await joined(t,{fetch:flaky}),now=Date.now();
- assert.equal(await share.reading(source,now),false);
+ assert.equal(await share.reading(both,now),false);
  assert.equal(logs.length,1);
  assert.match(logs[0],/not sent/);
  assert.ok(!logs[0].includes(token),'the log never holds the token');
- assert.equal(share.reading(source,now+30000),null,'no retry inside the minute');
+ assert.equal(share.reading(both,now+30000),null,'no retry inside the minute');
+ assert.equal(share.view().problem,'','a network failure is not a settings problem');
  down=false;
- assert.equal(await share.reading(source,now+60000),true);
+ assert.equal(await share.reading(both,now+60000),true);
  assert.equal((await received(server)).reportedAt,new Date(now+60000).toISOString());
- // A refused token is also logged, not thrown.
- await call(server,'DELETE','/v1/members/alice/token',adminToken);
- assert.equal(await share.reading(source,now+120000),false);
- assert.equal(logs.length,2);
+});
+
+test('a refused token stops the sends and shows a problem until the team settings change',async t=>{
+ for(const [status,body,code] of [[401,{error:'unauthorized'},/refused this member token/],[404,{error:'unknown_member',message:'No member alice.'},/No member alice/],
+  [400,{error:'invalid',message:'The snapshot is not valid.'},/not valid/]]){
+  let refuse=true;
+  const {net,share,logs}=member(t,{answer:()=>refuse?new Response(JSON.stringify(body),{status}):new Response('{"ok":true}',{status:200})});
+  const now=Date.now();
+  assert.equal(await share.reading(both,now),false);
+  assert.match(share.view().problem,code);
+  assert.equal(logs.length,1);
+  for(const later of [1,2,10].map(m=>now+m*minute))assert.equal(share.reading(both,later),null);
+  assert.equal(net.calls.length,1);
+  refuse=false;
+  await share.apply({enabled:true,server:'https://team.example',member:'alice',token:'made-up-new-token-0002'},command);
+  assert.equal(share.view().problem,'');
+  assert.equal(await share.reading(both,now+11*minute),true);
+  assert.equal(net.calls.at(-1).init.headers.authorization,'Bearer made-up-new-token-0002');
+ }
+});
+
+test('a token saved while the saved one is still being read is the one sent',async t=>{
+ const {net,share,store}=member(t),now=Date.now();
+ store.hold();
+ const pending=share.reading(both,now);
+ await share.apply({enabled:true,server:'https://team.example',member:'alice',token:'made-up-new-token-0003'},command);
+ store.release();
+ assert.equal(await pending,false,'a send started before the change is dropped');
+ assert.equal(net.calls.length,0);
+ assert.equal(await share.reading(both,now+minute),true);
+ assert.equal(net.calls[0].init.headers.authorization,'Bearer made-up-new-token-0003');
+});
+
+test('turning team mode off during a send stops it before anything goes out',async t=>{
+ const {net,share,store}=member(t),now=Date.now();
+ store.hold();
+ const pending=share.reading(both,now);
+ await share.apply({enabled:false,server:'https://team.example',member:'alice'},command);
+ store.release();
+ assert.equal(await pending,false);
+ assert.equal(net.calls.length,0);
+});
+
+test('team settings are saved after the other settings, and a refused team input saves nothing',async t=>{
+ const home=tempHome(t),store=secrets(),share=sharer({home,fetch:recorder().fetch,secrets:store,settle:0});
+ const bin=path.join(home,'.local','bin','pacer.cmd'),order=[];
+ const input={enabled:true,server:'https://team.example',member:'alice',token:memberToken};
+ // A bad team input refuses the save before anything else is saved.
+ let rest=0;
+ const save=share.applying(async()=>{rest++;order.push('rest')},command);
+ await assert.rejects(save({},{team:{...input,server:'http://team.example'}}),/https/);
+ assert.equal(rest,0);
+ // A failure saving the other settings leaves team mode, the token and the command untouched.
+ const failing=share.applying(async()=>{throw Error('locked')},command);
+ await assert.rejects(failing({},{team:input}),/locked/);
+ assert.equal(fs.existsSync(path.join(home,'.pacer','team.local.json')),false);
+ assert.equal(store.saved,null);
+ assert.equal(fs.existsSync(bin),false);
+ // A good save: the other settings first, then team mode.
+ const value={providers:['Codex']};
+ const passed=share.applying(async v=>{assert.equal(v,value);order.push('rest, team '+(share.view().enabled?'on':'off'))},command);
+ await passed(value,{team:input});
+ assert.deepEqual(order,['rest, team off']);
+ assert.equal(share.view().enabled,true);
+ assert.equal(store.saved,memberToken);
+ assert.ok(fs.existsSync(bin));
+ // Without team input only the other settings are saved.
+ await passed(value,undefined);
+ assert.deepEqual(order,['rest, team off','rest, team on']);
+ assert.equal(share.view().enabled,true);
 });
 
 test('saving team settings keeps the token only in protected storage and installs the pacer command',{skip:!windows},async t=>{
  const home=tempHome(t),logs=[],net=recorder();
- const share=sharer({home,fetch:net.fetch,log:m=>logs.push(m)});
- const options={node:process.execPath,cli:path.join(app,'agents','agent-cli.cjs')};
+ const share=sharer({home,fetch:net.fetch,log:m=>logs.push(m),settle:0});
  const bin=path.join(home,'.local','bin','pacer.cmd');
- await assert.rejects(share.apply({enabled:true,server:'https://team.example',member:'alice'},options),/member token/);
- await assert.rejects(share.apply({enabled:true,server:'http://team.example',member:'alice',token:memberToken},options),/https/);
- await assert.rejects(share.apply({enabled:true,server:'https://team.example',member:'Al.ice',token:memberToken},options),/no dots/);
+ await assert.rejects(share.apply({enabled:true,server:'https://team.example',member:'alice'},command),/member token/);
+ await assert.rejects(share.apply({enabled:true,server:'http://team.example',member:'alice',token:memberToken},command),/https/);
+ await assert.rejects(share.apply({enabled:true,server:'https://team.example',member:'Al.ice',token:memberToken},command),/no dots/);
  assert.equal(fs.existsSync(bin),false,'nothing is installed for a refused save');
- const view=await share.apply({enabled:true,server:'https://team.example/',member:'Alice',token:memberToken},options);
- assert.deepEqual(view,{enabled:true,server:'https://team.example',member:'alice',hasToken:true});
+ const view=await share.apply({enabled:true,server:'https://team.example/',member:'Alice',token:memberToken},command);
+ assert.deepEqual(view,{enabled:true,server:'https://team.example',member:'alice',hasToken:true,problem:''});
  assert.ok(fs.existsSync(bin),'turning team mode on installs the command');
  assert.equal(fs.existsSync(path.join(home,'.claude')),false,'without linking any agent');
  assert.equal(team({home}).token.read(),memberToken,'the CLI reads the same token');
@@ -190,14 +318,14 @@ test('saving team settings keeps the token only in protected storage and install
  for(const file of files)assert.ok(!fs.readFileSync(file,'latin1').includes(memberToken),file);
  assert.ok(!JSON.stringify(view).includes(memberToken));
  // The token entered is kept in memory, so sends need no secure-store read.
- assert.equal(await share.reading(source,Date.now()),true);
+ assert.equal(await share.reading(both,Date.now()),true);
  assert.equal(net.calls[0].init.headers.authorization,'Bearer '+memberToken);
  // Saving again without a token keeps the saved one. Turning team mode off removes the command it installed.
- assert.equal((await share.apply({enabled:true,server:'https://team.example',member:'alice'},options)).hasToken,true);
- const off=await share.apply({enabled:false,server:'https://team.example',member:'alice'},options);
- assert.deepEqual(off,{enabled:false,server:'https://team.example',member:'alice',hasToken:true});
+ assert.equal((await share.apply({enabled:true,server:'https://team.example',member:'alice'},command)).hasToken,true);
+ const off=await share.apply({enabled:false,server:'https://team.example',member:'alice'},command);
+ assert.deepEqual(off,{enabled:false,server:'https://team.example',member:'alice',hasToken:true,problem:''});
  assert.equal(fs.existsSync(bin),false);
- assert.equal(share.reading(source,Date.now()+5*minute),null);
+ assert.equal(share.reading(both,Date.now()+5*minute),null);
  assert.equal(net.calls.length,1);
  assert.deepEqual(logs,[]);
 });
