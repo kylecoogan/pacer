@@ -17,15 +17,23 @@ function instructions(platform){
  return [start,'## Local Pacer',
  'Before drafting a spec, making a substantial plan, starting a large batch, or delegating to local agents, run pacer plan --json with --provider Codex, Claude, or Gemini for the intended provider and --workers N for the proposed new workers. '+loc,
  'Add --locked for a named provider or model, --model fable for Fable, and --available with comma-separated approved providers when the task restricts choices. During interactive work, flag fast usage once and let the user decide whether to slow down, defer, or switch.',
- 'Only for explicitly unattended work, add --mode autonomous. Follow the returned advice for new work and recheck between batches or after a reset. A pause preserves progress. Missing data grants no extra capacity. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
+ 'Only for explicitly unattended work, add --mode autonomous. Follow the returned advice for new work and recheck between batches or after a reset. A pause preserves progress. Old or missing data grants no extra capacity. Never ask the user to open Pacer or to refresh a reading: pacer plan already asks the app for a new one. If it still answers verify, check again in about a minute. If that fails too, continue with the last known numbers it gives, say how old they are, and keep new work small. Ask the user to sign in again only when the reason is sign-in. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
  end].join('\n');
 }
 function linker({home=os.homedir(),platform=process.platform,node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),io=fs}={}){
  const win=platform==='win32';
  const root=path.join(home,'.pacer'),bin=path.join(home,'.local','bin',win?'pacer.cmd':'pacer');
+ // Windows also gets a plain pacer script beside pacer.cmd, because Git Bash's sh does not try .cmd names.
+ const shell=win?path.join(path.dirname(bin),'pacer'):null;
  const manifest=path.join(root,'links.local.json'),backupDir=path.join(root,'backups');
- const cliFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
- const commandFile=path.join(root,'cli','agent-cli.cjs');
+ // On Windows the command runs from a copy in .pacer/cli that keeps the app's src/ layout, so agents/ and
+ // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
+ // removes those copies while they are still Pacer's own.
+ const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs','agents/refresh-request.cjs',
+  'team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
+ const legacyFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
+ const cliFile=name=>path.join(root,'cli',...name.split('/'));
+ const commandFile=cliFile('agents/agent-cli.cjs'),sourceRoot=path.dirname(path.dirname(cli));
  const limit=2*1024*1024;
  function safePath(file){
   const relative=path.relative(home,file);
@@ -57,7 +65,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   io.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
   const tmp=file+'.'+randomUUID()+'.tmp';
   try{
-   io.writeFileSync(tmp,text,{flag:'wx',mode:file===bin?0o700:0o600});
+   io.writeFileSync(tmp,text,{flag:'wx',mode:file===bin||file===shell?0o700:0o600});
    if(read(file)!==expected)throw Error('The local file changed. Retry after closing the other editor.');
    io.renameSync(tmp,file);
   }finally{try{io.unlinkSync(tmp)}catch{}}
@@ -83,6 +91,22 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
     'if /i "%~1"=="agents" if /i "%~2"=="disconnect" (\r\n(goto) 2>nul & '+call+'\r\n)\r\n'+call+'\r\n';
   }
   return '#!/bin/sh\n# Pacer local CLI\nELECTRON_RUN_AS_NODE=1 exec '+quote(node)+' '+quote(cli)+' "$@"\n';
+ }
+ // The sh version of the Windows command. It runs Node directly, so cmd.exe never reparses the arguments, and
+ // picks Node as pacer.cmd does. Git Bash would rewrite arguments that look like POSIX paths, so that is off.
+ // cygpath reads the path as UTF-8 whatever the user's locale, which Pacer itself still receives unchanged.
+ function shellScript(){
+  const location=file=>{
+   const rel=path.relative(path.dirname(shell),file);
+   return path.isAbsolute(rel)?quote(rel.replaceAll('\\','/')):'"$dir"/'+quote(rel.replaceAll('\\','/'));
+  };
+  return ['#!/bin/sh','# Pacer local CLI',
+   'self=$(LC_ALL=C.UTF-8 /usr/bin/cygpath -am "$0") || { echo "Pacer: this command needs Git Bash. Use pacer.cmd instead." >&2; exit 127; }',
+   'dir=${self%/*}',
+   'node='+location(node),
+   'installed="${PROGRAMFILES:-$ProgramFiles}/nodejs/node.exe"',
+   'if [ -f "$installed" ]; then node=$installed; fi',
+   'MSYS2_ARG_CONV_EXCL="*" exec "$node" '+location(commandFile)+' "$@"',''].join('\n');
  }
  function group(key){
   const cmd=win?'cmd.exe /d /c call "'+bin+'" hook --host '+key:quote(bin)+' hook --host '+key;
@@ -156,34 +180,59 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
    }
    if(hasGuide&&hasHook)connected.push(key);else changed.push(key);
   }
-  return {installed:!!info.launcher&&info.launcher===digest(read(bin)),connected,changed};
+  return {installed:linked(info),connected,changed};
  }
- function configure(selected,alerts=true,enabled=true){
+ // Agent access is linked: the command is Pacer's own and was installed for agents, not only for team mode.
+ // The agent report is published only while this holds, so a disconnect revokes it even when team mode
+ // keeps the command.
+ function linked(info=parse(read(manifest))){
+  return info.agents!==false&&!!info.launcher&&info.launcher===digest(read(bin));
+ }
+ // enabled links the agent profiles. The command is installed while agent access or team mode needs it.
+ // team defaults to the saved team-mode choice. keepCommand leaves an installed command exactly as it is.
+ function configure(selected,alerts=true,enabled=true,{team,keepCommand=false}={}){
   if(!Array.isArray(selected)||selected.some(k=>!Object.hasOwn(clients,k)))throw Error('Choose only supported local agents.');
   const saved=read(manifest),previous=parse(saved);
   if(saved&&previous.version!==1)throw Error('Unknown local agent installation. No profiles changed.');
-  if(!saved&&!enabled)return ()=>{};
-  const next={version:1,profiles:{}},staged=[],prior=read(bin);
+  const teamOn=team??previous.team===true,install=enabled||teamOn;
+  if(!saved&&!install)return ()=>{};
+  const next={version:1,agents:enabled,team:teamOn,profiles:{}},staged=[],prior=read(bin);
   const stage=(file,before,after)=>{
    if(after!==null&&Buffer.byteLength(after)>limit)throw Error('A profile would be too large to restore. Nothing was replaced.');
    if(before!==after)staged.push({file,before,after});
   };
-  if(win){
-   next.commands={};
-   for(const name of cliFiles){
-    const file=path.join(root,'cli',name),current=read(file);
-    if(current!==null&&digest(current)!==previous.commands?.[name])throw Error('An unrelated file already uses a Pacer CLI path.');
-    const body=enabled?io.readFileSync(path.join(path.dirname(cli),name),'utf8'):null;
-    if(enabled)next.commands[name]=digest(body);
-    stage(file,current,body);
-   }
-  }
   if(prior!==null&&digest(prior)!==previous.launcher)throw Error('Another program owns the Pacer command. Nothing was replaced.');
-  if(enabled){
-   const wrapper=commandLine();
-   next.launcher=digest(wrapper);
-   stage(bin,prior,wrapper);
-  }else stage(bin,prior,null);
+  const keepInstalled=keepCommand&&install&&prior!==null;
+  if(keepInstalled){
+   next.launcher=previous.launcher;
+   if(win){next.commands=previous.commands;next.shell=previous.shell}
+  }else{
+   if(win){
+    next.commands={};
+    for(const name of new Set([...cliFiles,...legacyFiles])){
+     const file=cliFile(name),current=read(file),want=install&&cliFiles.includes(name);
+     if(current!==null&&digest(current)!==previous.commands?.[name])throw Error('An unrelated file already uses a Pacer CLI path.');
+     const body=want?io.readFileSync(path.join(sourceRoot,...name.split('/')),'utf8'):null;
+     if(want)next.commands[name]=digest(body);
+     stage(file,current,body);
+    }
+    // Another program's pacer file, or one the user edited, stays as it is. It must not stop pacer.cmd from
+    // being installed or updated. Its digest is kept, so undoing an edit makes the file Pacer's own again.
+    // A file identical to Pacer's script is Pacer's too: an earlier version drops the digest from the manifest.
+    const script=shellScript();
+    let current;
+    try{current=read(shell)}catch{}
+    if(current===null||current===script||current!==undefined&&digest(current)===previous.shell){
+     if(install)next.shell=digest(script);
+     stage(shell,current,install?script:null);
+    }else next.shell=previous.shell;
+   }
+   if(install){
+    const wrapper=commandLine();
+    next.launcher=digest(wrapper);
+    stage(bin,prior,wrapper);
+   }else stage(bin,prior,null);
+  }
   for(const [key,paths] of Object.entries(clients)){
    const old=previous.profiles?.[key],want=enabled&&selected.includes(key);
    if(!want&&!old)continue;
@@ -236,7 +285,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
    const report=path.join(root,'agent-status.local.json');
    stage(report,read(report),null);
   }
-  stage(manifest,saved,enabled?JSON.stringify(next,null,2)+'\n':null);
+  stage(manifest,saved,install?JSON.stringify(next,null,2)+'\n':null);
   const done=[];
   function rollback(){
    const incomplete=[];
@@ -257,9 +306,19 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   try{
    for(const s of staged){write(s.file,s.after,s.before);done.push(s)}
   }catch(e){rollback();throw e}
+  // Remove the command's folders once they are empty. A folder with other files stays.
+  if(!install)for(const dir of ['agents','team'])try{io.rmdirSync(path.join(root,'cli',dir))}catch{}
   return rollback;
  }
- return {detected,configure,bin,status,installed:()=>{const info=parse(read(manifest));return !!info.launcher&&info.launcher===digest(read(bin))},disconnect:()=>configure([],false,false)};
+ // Turn team mode's need for the command on or off, keeping the agent profile links as they are.
+ function team(on){
+  const saved=read(manifest),previous=parse(saved),profiles=dict(previous.profiles)?previous.profiles:{};
+  const enabled=!!saved&&previous.agents!==false&&!!previous.launcher;
+  return configure(Object.keys(profiles),Object.values(profiles).some(p=>p?.group),enabled,{team:on});
+ }
+ return {detected,configure,team,bin,status,installed:()=>linked(),
+  // Team mode keeps the command after agent access is disconnected.
+  disconnect:()=>configure([],false,false,{keepCommand:true})};
 }
 function command(operation){
  const links=linker();

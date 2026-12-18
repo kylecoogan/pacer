@@ -3,6 +3,7 @@
 // diagnostic messages, CLI paths or raw agent status to a paired browser.
 const {createHash}=require('node:crypto');
 const Setup=require('../settings/setup.cjs');
+const {handoffSettings}=require('../agents/agent-advice.cjs');
 const clients=['codex','claude','antigravity','copilot'];
 const states=['missing','paused','unavailable','signin','waiting','detected','connected','stale'];
 // Fixed codes only: a refused shortcut names the action, never the key or reason.
@@ -26,10 +27,11 @@ function validate(value){
  if(!subset(providers,Setup.names)||!providers.length||
     !exact(schedule,['timezone','startHour','endHour','weekdayWeights'])||
     !exact(shortcuts,['peek','toggle'])||Object.values(shortcuts).some(key=>typeof key!=='string')||
-    !exact(a,['enabled','alerts','warnAhead','reserve','maxWorkers','whenFast','whenSpent','allowSwitch','allowed','clients'])||
+    !exact(a,['enabled','alerts','warnAhead','reserve','maxWorkers','whenFast','whenSpent','allowSwitch','allowed','handoff','clients'])||
     ![a.enabled,a.alerts,a.allowSwitch].every(v=>typeof v==='boolean')||
     !number(a.warnAhead,1,20)||!number(a.reserve,0,50)||!number(a.maxWorkers,1,8)||
     !['slow','pause','continue'].includes(a.whenFast)||!['pause','solo'].includes(a.whenSpent)||
+    !handoffSettings.includes(a.handoff)||
     !subset(a.allowed,providers)||a.enabled&&!a.allowed.length||!subset(a.clients,clients))return null;
  try{return Setup.validate(value)}catch{return null}
 }

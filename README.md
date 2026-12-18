@@ -30,7 +30,7 @@ SLOW · Codex — usage is ahead of plan. Use one worker at a time and recheck a
 
 ![Local agents settings with linked agents, unattended preferences and a suggestion to run one agent at a time](docs/images/agents.png)
 
-Pacer gives advice. An agent can ignore it. Pacer cannot throttle work, start agents, switch accounts, buy usage or redeem resets. If the last report is more than 15 minutes old, `pacer plan` asks the agent to verify usage first.
+Pacer gives advice. An agent can ignore it. Pacer cannot throttle work, start agents, switch accounts, buy usage or redeem resets. A reading counts for 15 minutes. When there is no current one, `pacer plan` asks the running app to read usage again and waits up to 20 seconds. If that fails, it returns the last known numbers, marked as old and with their age, and the agent keeps new work small. An agent asks you for something only when a provider's own sign-in has expired.
 
 ## Plan your week
 
@@ -85,19 +85,21 @@ Keep the computer awake with Pacer running. A new phone can only view. You can a
 
 ## Privacy and permissions
 
-Pacer has no account, analytics or hosted service. Your provider tools contact their own services to report usage.
+Pacer has no account or analytics, and by default it sends your usage to no one. Your provider tools contact their own services to report usage. Team mode is optional and off until you turn it on. While it is on, Pacer sends data to your team's server, as the table shows.
 
 | What | How Pacer handles it |
 | --- | --- |
 | Provider sign-in | Stays in the official tools. Pacer never asks for a password or API key |
-| Usage history and settings | Stored on your computer. On Windows they are inside the Pacer folder, so never share a copy that has been run |
+| Usage history and settings | Stored on your computer, and sent nowhere unless you turn on team mode or phone access. On Windows they are inside the Pacer folder, so never share a copy that has been run |
 | Prompts | Usage checks send no model prompts. The agent hook ignores the prompt text it receives and does not store it |
 | Agent files | Pacer adds a marked instruction block to each selected profile. If you enable warnings, it backs up existing hook configurations in `.pacer/backups` before changing them. Those copies can contain other settings. Keep them private. Unlinking removes Pacer's additions and unused backups |
-| Agent report | Budgets, readings and preferences in `.pacer` in your home folder. An agent that reads the report may send it to its model provider |
+| Agent report | Budgets, readings and preferences in `.pacer` in your home folder. An agent that reads the report may send it to its model provider. When an agent needs a new reading, its command leaves a short request there, or in your temporary folder, with only provider names and a time |
+| Check history | The last 60 changes in each provider's checks: times, states and reason codes, without usage numbers or account details. Stored on your computer in `reading-attempts.local.json` with the other settings |
+| Team mode | Off by default. While it is on, Pacer sends your usage, the last 8 days of daily history and your agent preferences to your team's server about once a minute. Every team member can read them, and so can the team's admin. Turning it off stops the sending. Your last snapshot stays on the server until the admin removes you |
 | Claude Desktop | On Windows, Pacer can [read eligible Duet credits](docs/getting-started.md#claude-duet-credits-on-windows) from the open Usage screen |
 | Phone access | Off until you start sharing. Paired phones receive usage and pace, not sign-ins or prompts |
 
-To remove an installed Windows copy, turn off agent access and save, quit Pacer and its two collector icons in the notification area, then delete `%LOCALAPPDATA%\Programs\Pacer Preview` and its Start menu shortcut. This also deletes your history. There is no uninstaller.
+To remove an installed Windows copy, turn off agent access and team mode and save, quit Pacer and its two collector icons in the notification area, then delete `%LOCALAPPDATA%\Programs\Pacer Preview` and its Start menu shortcut. This also deletes your history. The `.pacer` folder in your home folder stays, with the last agent report and, if you used team mode, your encrypted member token and the last team data. Delete it too if you no longer use Pacer. There is no uninstaller.
 
 See [Security](SECURITY.md) for how to report a problem.
 

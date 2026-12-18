@@ -77,6 +77,19 @@ test('a CLI disconnect immediately revokes the report and cannot be undone by a 
  assert.equal(fs.existsSync(report),false);
  assert.equal(integration.info(next,dashboard,now+1000).disconnected,true);
 });
+test('with team mode on, a CLI disconnect still revokes the report while the command stays for team commands',t=>{
+ const {home,data,integration,dashboard,report,now}=folder(t);
+ const links=require('../../build/app/agents/agent-links.cjs').linker({home,node:process.execPath,cli:require.resolve('../../build/app/agents/agent-cli.cjs')});
+ links.team(true);
+ const old=Setup.load(data),next=integration.apply(old,{...old,providers:['Codex'],agents:{enabled:true,clients:['codex']}},s=>Setup.save(data,s));
+ assert.equal(integration.update(next,dashboard,now),true);
+ links.disconnect();
+ assert.ok(fs.existsSync(links.bin),'team mode keeps the command');
+ assert.equal(fs.existsSync(report),false);
+ assert.equal(integration.update(next,dashboard,now+1000),false);
+ assert.equal(fs.existsSync(report),false);
+ assert.equal(integration.info(next,dashboard,now+1000).disconnected,true);
+});
 test('no usage data from an excluded agent provider is exported',t=>{
  const {home,data,integration,dashboard,report,now}=folder(t);
  const old=Setup.load(data),next=integration.apply(old,{...old,providers:['Codex','Claude'],agents:{enabled:true,allowed:['Codex']}},s=>Setup.save(data,s));

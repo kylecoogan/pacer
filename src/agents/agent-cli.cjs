@@ -1,21 +1,75 @@
 #!/usr/bin/env node
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
-const {plan,names,reasons}=require('./agent-advice.cjs');
+const {plan,handoff,names,reasons}=require('./agent-advice.cjs');
+const {ask,answered}=require('./refresh-request.cjs');
+const {memberName}=require('../team/team-rules.cjs');
 const usage=`Pacer · Local budget checks
 
   pacer status [--json]
   pacer plan --provider Codex --workers 3 [--mode interactive|autonomous] [--json]
   pacer plan --provider Claude --model fable --locked
   pacer plan --available Codex,Claude --mode autonomous --workers 2
+  pacer team [--json]
+  pacer plan --member alice --provider Claude [--model fable] [--workers 2] [--json]
+  pacer suggest --provider Claude [--model fable] [--include-self] [--json]
   pacer agents status
   pacer agents disconnect
 
 --locked keeps the requested provider. --available restricts the choices further.
 Worker counts are recommendations for a new batch. Pacer never spawns agents,
 consumes a banked reset, or grants permission to use another account.
-No live provider requests. Open Pacer Preview to refresh the local report.
-Exit codes 0 result, 2 bad arguments, 3 no usable report. Hooks are advisory.`;
+
+Old or missing readings: plan asks the running Pacer app for a new reading and waits up
+to 20 seconds for it. Add --no-wait to answer at once. If no new reading comes, the
+answer is verify with the last known numbers, their age and a problem code. Check again
+in a minute. Until then, keep new work small and say how old the numbers are. Never ask
+the user to open Pacer or to refresh. Only the reason sign-in needs the user: their
+sign-in to the provider has expired, and the message says where to sign in again.
+
+Team mode: pacer team shows every member's numbers and when they were last updated.
+plan --member gives the usual advice about a teammate, unattended and locked to the
+provider, with their own preferences, plus handoff: true when their handoff setting
+accepts the answer. plan --json for your own plan also carries handoff.
+Numbers more than 15 minutes old by this computer's clock are stale: the advice is
+verify and handoff is false. Clocks on different computers can differ: numbers from a
+clock up to 5 minutes ahead count as just reported; further ahead they are stale.
+Offline, team commands use the last team data seen, with its age.
+
+pacer suggest lists teammates whose plan --member handoff is true, most behind their
+own weekly plan for that provider first: lowest aheadBy, the points their week's usage
+is above (+) or below (-) their plan. Equal values are listed by name. Then it lists
+everyone else with the reason: stale, no data, provider not allowed or not tracked,
+pause, verify, or an answer their handoff setting does not accept. You are left out
+unless you add --include-self. Pacer only suggests; nothing is sent.
+
+JSON fields (every result has version: 1; times are ISO strings, ages in seconds):
+  plan --json: mode, requested, asOf, provider, action, workers, recheckAt, reason,
+    message, alternatives, handoff, and providers[]: name, state, reasons, asOf,
+    weekLeft, todayLeft, budget, estimated, dayEnds, resetAt, recheckAt, aheadBy,
+    session, fable, banked, old, lastKnown, lastAttempt. Also old (true when there is
+    no current reading), lastKnown (weekLeft, todayLeft, budget, aheadBy, resetAt,
+    session and fable, each with asOf and ageSeconds; never capacity), problem (why
+    there is no current reading, or null) and refresh (outcome and waitedSeconds, when
+    plan asked for a new reading). lastAttempt is the app's latest check: at, state,
+    reason. plan --member adds member, reportedAt, stale, source.
+  team --json: source (server or cache), fetchedAt, ageSeconds, members[]: name,
+    reportedAt, ageSeconds, stale, handoff (their setting), providers[]: name,
+    state (stale when stale), lastState, weekLeft, todayLeft, budget, resetAt,
+    session, fable.
+  suggest --json: provider, model, source, fetchedAt, ageSeconds, caller,
+    includesCaller, suggested[] in rank order: member, aheadBy, weekLeft, todayLeft,
+    budget, action, setting, reportedAt, ageSeconds, stale; ineligible[] by name:
+    member, reason, action, detail (the plan reason), setting, message, reportedAt,
+    ageSeconds, stale. reason is one of stale-data, no-data, not-tracked, excluded,
+    pause, verify or handoff-setting (an answer their setting does not accept).
+  A member's handoff (team) or setting (suggest) is null when they have sent no
+    usable report.
+
+Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
+or token refused, 5 unknown team member, 6 team server unreachable (and nothing
+cached), 7 no team data yet, 8 protected storage could not be used to read the team
+token (PowerShell blocked or too slow). Hooks are advisory.`;
 const hostNames={codex:'Codex',claude:'Claude',antigravity:'Gemini'};
 function parse(args){
  const options={};const flags=new Set();
@@ -29,6 +83,8 @@ function parse(args){
   if(flags.has(arg))throw Error('An option was supplied more than once.');
   flags.add(arg);
   if(['--json','--locked'].includes(arg)){options[arg.slice(2)]=true;continue}
+  if(arg==='--no-wait'){options.noWait=true;continue}
+  if(arg==='--include-self'){options.includeSelf=true;continue}
   const text=args[++i];
   if(arg==='--provider')options.provider=provider(text);
   else if(arg==='--available'&&text)options.available=[...new Set(text.split(',').map(provider))];
@@ -36,19 +92,55 @@ function parse(args){
   else if(arg==='--workers'&&/^(?:0|[1-9][0-9]?)$/.test(text)&&Number(text)<=64)options.workers=Number(text);
   else if(arg==='--model'&&text?.toLowerCase()==='fable')options.model='fable';
   else if(arg==='--host'&&Object.hasOwn(hostNames,text))options.host=text;
+  else if(arg==='--member')options.member=memberName(text);
   else throw Error('Unsupported argument or missing value. Run pacer --help.');
  }
  if(options.model&&options.provider&&options.provider!=='Claude')throw Error('Fable uses Claude.');
  if(options.locked&&!options.provider&&!options.model)throw Error('Choose a provider with --locked.');
+ if(options.member&&!options.provider&&!options.model)throw Error('Choose a provider with --member.');
+ if(options.member&&options.mode==='interactive')throw Error('Advice about a team member is always for unattended work.');
  return options;
 }
-function read(file){
- try{
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.size>32768)return null;
-  const value=JSON.parse(fs.readFileSync(file,'utf8'));
-  return value?.preferences?.enabled===true?value:null;
- }catch{return null}
+const pause=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);
+// The app replaces the report about every 15 seconds, and Windows can refuse a read during that moment.
+function load(file){
+ for(let tries=3;;pause(40)){
+  tries--;
+  try{
+   const stat=fs.lstatSync(file);
+   if(!stat.isFile()||stat.size>32768)return {report:null,problem:'report-unreadable'};
+   const value=JSON.parse(fs.readFileSync(file,'utf8'));
+   return value?.preferences?.enabled===true?{report:value}:{report:null,problem:value?.disabled===true?'agent-access-off':'report-unreadable'};
+  }catch(error){
+   if(tries<1)return {report:null,problem:error.code==='ENOENT'?'report-missing':['EACCES','EPERM'].includes(error.code)?'report-not-allowed':'report-unreadable'};
+  }
+ }
+}
+const maxWait=20000,ackWait=2000;
+// Reasons a new reading can clear. The others are about the plan or the allowed providers.
+const renewable=['no-report','no-current-reading','week-unknown','reset-pending','sign-in','fable-unverified','five-hour-unverified'];
+// The answer, after asking the running app for a new reading when the numbers are old or missing. The app may be
+// closed: without a sign of it in 2 seconds, the old answer stands.
+async function current(file,decide,providers){
+ // performance.now() keeps the waits right when the clock is changed.
+ const dir=path.dirname(file),started=performance.now(),look=()=>{const {report,problem}=load(file);return decide(report,problem)};
+ let found=look();
+ if(!renewable.includes(found.answer.reason))return found;
+ const at=ask({dir,providers:providers(found.answer),now:Date.now()});
+ const finish=outcome=>{
+  found.answer.refresh={outcome,waitedSeconds:Math.round((performance.now()-started)/1000)};
+  return found;
+ };
+ if(at===null)return finish('not-allowed');
+ while(true){
+  await new Promise(r=>setTimeout(r,200));
+  const state=answered(dir,at,Date.now());
+  found=look();
+  if(!renewable.includes(found.answer.reason))return finish('updated');
+  if(state==='done')return finish('no-new-reading');
+  if(!state&&performance.now()-started>ackWait)return finish('app-not-answering');
+  if(performance.now()-started>maxWait)return finish('timed-out');
+ }
 }
 const pct=n=>n==null?'unknown':n+'%';
 const when=iso=>iso?new Date(iso).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'}):'unknown';
@@ -79,19 +171,41 @@ function main(argv){
  if(cmd==='agents'&&args.length===1&&['status','disconnect'].includes(args[0])){
   return require('./agent-links.cjs').command(args[0]);
  }
+ if(cmd==='team'){
+  if(args.some(arg=>arg!=='--json')||args.length>1)throw Error('pacer team takes only --json.');
+  return require('./agent-team.cjs').teamCommand({json:args.length===1});
+ }
+ if(cmd==='suggest'){
+  const options=parse(args);
+  if(!options.provider&&!options.model)throw Error('Choose a provider with pacer suggest.');
+  if(Object.keys(options).some(key=>!['provider','model','json','includeSelf'].includes(key)))throw Error('pacer suggest takes --provider, --model fable, --include-self and --json.');
+  return require('./agent-team.cjs').suggestCommand(options);
+ }
  if(!['plan','status','hook'].includes(cmd))throw Error('Run pacer --help to see commands.');
  const options=parse(args),now=Date.now();
+ if(options.includeSelf)throw Error('Use --include-self with pacer suggest.');
+ if(options.member){
+  if(cmd!=='plan')throw Error('Use --member with pacer plan.');
+  return require('./agent-team.cjs').memberCommand(options);
+ }
  const file=process.env.PACER_STATUS_FILE||path.join(os.homedir(),'.pacer','agent-status.local.json');
- const report=read(file);
  if(cmd==='hook'){
+  // The hook runs at every prompt, so it never asks for a reading or waits for one.
+  const {report}=load(file);
   // A hook may include the entire user prompt. Drain, never parse or retain it.
   if(!process.stdin.isTTY)process.stdin.resume();
   const msg=context(report,options.host,now,options);
   if(msg)console.log(JSON.stringify(msg));
   return 0;
  }
- const answer=plan(report,options,now);
- if(options.json)console.log(JSON.stringify(answer));
+ const decide=(report,problem)=>{const at=Date.now();return {answer:plan(report,{...options,problem},at),handoff:handoff(report,options,at).handoff}};
+ const show=found=>print(cmd,options,found);
+ if(cmd!=='plan'||options.noWait){const {report,problem}=load(file);return show(decide(report,problem))}
+ const allowed=n=>!options.available||options.available.includes(n);
+ return current(file,decide,answer=>answer.requested?[answer.requested]:answer.provider?[answer.provider]:names.filter(allowed)).then(show);
+}
+function print(cmd,options,{answer,handoff}){
+ if(options.json)console.log(JSON.stringify(cmd==='plan'?{...answer,handoff}:answer));
  else{
   for(const p of answer.providers)console.log(summary(p));
   if(cmd==='plan'||!answer.asOf)console.log(answer.action.toUpperCase()+' · '+answer.message+
@@ -100,10 +214,14 @@ function main(argv){
  }
  return answer.asOf?0:3;
 }
-if(require.main===module){
- try{process.exitCode=main(process.argv.slice(2))}
- catch(error){
-  if(process.argv[2]!=='hook'){console.error(error.message);process.exitCode=2}
- }
+// main returns an exit code, or a promise of one: team commands call the team server, and plan can wait for a reading.
+function run(argv){
+ const failed=error=>{if(argv[0]!=='hook'){console.error(error.message);process.exitCode=2}};
+ try{
+  const code=main(argv);
+  if(typeof code?.then==='function')code.then(c=>{process.exitCode=c},failed);
+  else process.exitCode=code;
+ }catch(error){failed(error)}
 }
-module.exports={main,context,summary};
+if(require.main===module)run(process.argv.slice(2));
+module.exports={main,run,context,summary};

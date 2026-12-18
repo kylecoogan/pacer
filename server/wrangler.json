@@ -1,0 +1,9 @@
+{
+  "name": "pacer-sync",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "durable_objects": {
+    "bindings": [{ "name": "PACER_SYNC", "class_name": "PacerSync" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PacerSync"] }]
+}

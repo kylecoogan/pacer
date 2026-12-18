@@ -2,37 +2,41 @@
 const path=require('node:path'),os=require('node:os'),fs=require('node:fs');
 const {linker}=require('./agent-links.cjs');
 const {report,publish}=require('./agent-export.cjs');
+const {limitMemory}=require('./limit-memory.cjs');
+const {ageLimit}=require('./agent-advice.cjs');
 const {validate}=require('../settings/setup.cjs');
-function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs')}={}){
+// A good reading answers agents until it is 15 minutes old or its week resets, whatever a later check did. Only an
+// expired sign-in overrides it. The row keeps the reading's own time, so its age still ends it.
+function keepReading(row,now){
+ const {last}=row;
+ if(['ready','signin','reset'].includes(row.state)||!last||last.weekLeft===null)return;
+ if(now<last.observedAt||now-last.observedAt>ageLimit||!(last.resetAt>now))return;
+ Object.assign(row,last,{state:'ready'});
+}
+// limitFile: where the memory of omitted limits is saved (the app passes its own data folder).
+function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),limitFile=path.join(home,'.pacer','limit-memory.local.json')}={}){
  const links=linker({home,node,cli}),file=path.join(home,'.pacer','agent-status.local.json');
  const selected=(settings,dashboard)=>dashboard.filter(d=>settings.providers.includes(d.name));
- let publishError=false,prior=null;
- // A temporarily omitted sublimit must not grant capacity. Only a newer
- // provider observation or its own reset can supersede the earlier limit.
- function snapshot(settings,dashboard,now){
+ // Omitted limits and the last good reading are carried forward with their own times (see limit-memory.cjs).
+ const limits=limitMemory({file:limitFile,seed:file});
+ let publishError=false;
+ // The full report for every provider Pacer reads, with omitted limits carried forward, whatever the
+ // agent-access setting. The team snapshot sends it.
+ function full(settings,dashboard,now=Date.now()){
   const next=report(selected(settings,dashboard),settings.agents,now);
-  if(!settings.agents?.enabled)return next;
-  if(prior===null){
-   prior=[];
-   try{
-    if(fs.lstatSync(file).isFile()&&fs.statSync(file).size<=32768){
-     const saved=JSON.parse(fs.readFileSync(file,'utf8'));
-     if(saved.version===1&&Array.isArray(saved.accounts))prior=saved.accounts;
-    }
-   }catch{}
-  }
-  for(const item of next.accounts){
-   const old=prior.find(p=>p?.name===item.name);
-   for(const kind of ['session','fable']){
-    const limit=old?.[kind],incoming=item[kind];
-    if(!Number.isSafeInteger(limit?.resetAt)||limit.resetAt<=now||limit.resetAt-now>8*86400000||
-       !Number.isSafeInteger(limit.observedAt)||limit.observedAt>now)continue;
-    if(incoming?.left!=null&&incoming.observedAt>=limit.observedAt&&
-       (incoming.observedAt>limit.observedAt||limit.left!==0||incoming.left===0))continue;
-    item[kind]={left:limit.left===0?0:null,observedAt:limit.observedAt,resetAt:limit.resetAt};
-   }
-  }
+  limits.carry(next.accounts,now);
+  for(const row of next.accounts)keepReading(row,now);
   return next;
+ }
+ // Call after every reading. Updates the memory of omitted limits that the agent report and the team snapshot
+ // share, only while agent access or team mode uses it: with both off, nothing is worked out or written.
+ // Returns whether the memory was updated. It never throws, so a failure cannot hold back the reading.
+ function remember(settings,dashboard,{team=false}={},now=Date.now()){
+  if(!settings.agents?.enabled&&!team)return false;
+  try{full(settings,dashboard,now);return true}catch{return false}
+ }
+ function snapshot(settings,dashboard,now){
+  return settings.agents?.enabled?full(settings,dashboard,now):report(selected(settings,dashboard),settings.agents,now);
  }
  function info(settings,dashboard,now=Date.now()){
   let status;
@@ -46,13 +50,18 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
    const data=snapshot(settings,dashboard,now);
    data.accounts=data.accounts.filter(row=>data.preferences.allowed.includes(row.name));
    publish(file,data);
-   prior=data.accounts;
    publishError=false;
    return true;
   }catch{publishError=true;return false}
  }
- function apply(before,input,save,{changedLinks=true}={}){
+ function apply(before,input,write,{changedLinks=true}={}){
   const next=validate(input),prefs=next.agents;
+  // A budget worked out for another schedule no longer counts. The reading itself does.
+  const save=value=>{
+   const saved=write(value);
+   if(JSON.stringify(next.schedule)!==JSON.stringify(before.schedule))limits.forgetPlan();
+   return saved;
+  };
   if(!prefs.enabled&&!before.agents?.enabled)return save(next);
   let undo;
   try{
@@ -60,7 +69,6 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
    if(changedLinks)undo=links.configure(prefs.clients,prefs.alerts,prefs.enabled);
    // Invalidate previous readings before exposing a different set of providers.
    publish(file,null);
-   if(!prefs.enabled)prior=null;
   }catch(error){
    undo?.();
    const e=new Error('Agent settings could not be applied.');e.code='agent_links';
@@ -70,6 +78,6 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
   }
   try{return save(next)}catch(error){undo?.();throw error}
  }
- return {info,update,apply};
+ return {info,update,apply,full,remember};
 }
 module.exports={create};

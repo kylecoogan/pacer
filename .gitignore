@@ -29,6 +29,8 @@ source-launchers.json
 *STATE*.json
 .env
 .env.*
+.dev.vars
+.wrangler/
 *.pem
 *.pfx
 *.key

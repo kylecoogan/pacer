@@ -5,9 +5,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const folders = new Set(['assets', 'collectors', 'docs', 'platform', 'src', 'tests', 'tools']);
+const folders = new Set(['assets', 'collectors', 'docs', 'platform', 'server', 'src', 'tests', 'tools']);
 const allowedFiles = new Set(['.gitattributes', '.gitignore', '.nvmrc', '.github/workflows/windows.yml', 'README.md',
   'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE', 'LICENSE.md', 'package.json', 'package-lock.json']);
+// Files allowed by exact path although their type is not.
+const otherTypes = new Set(['platform/windows/LICENSE-v24.19.0', 'server/deploy-wizard.sh']);
 const privatePath = /(?:^|\/)(?:(?:preview-data|node_modules|release|build|artifacts|\.pacer)(?:\/|$)|\.env(?:\.|$)|setup\.json|placement\.json|source-launchers\.json|[^/]*\.local(?:\.|$)|[^/]*\.private\.|[^/]*\.log$)/i;
 const sensitive = [
   ['private home path', /(?:[a-z]:[\\/]+Users[\\/]+(?!Public[\\/])[^\\/\s"'<>]+(?: [^\\/\s"'<>]+)*[\\/]+|\/(?:Users|home)\/[a-zA-Z0-9_.-]+\/)/i],
@@ -23,7 +25,7 @@ function inspect(file, bytes) {
     issues.push('private or unsafe path');
   }
   if (!allowedFiles.has(file) && !/\.(?:js|cjs|jsx|css|cs|html|manifest|webmanifest|json|py|md|png|ico|icns|svg)$/.test(file)
-      && file !== 'platform/windows/LICENSE-v24.19.0') issues.push('unexpected file type');
+      && !otherTypes.has(file)) issues.push('unexpected file type');
   const signatures = { '.png': '89504e470d0a1a0a', '.ico': '00000100', '.icns': '69636e73' };
   const sig = signatures[path.extname(file)];
   if (sig) {

@@ -22,6 +22,8 @@ function sanitizeResult(result){
  }
  return cleanResult;
 }
+// An expired sign-in is the one failure that needs the user. Only this yes or no leaves the message.
+const signedOut=error=>error.code===401||/unauthorized|not (?:logged|signed) in|authenticat|login required|sign in|\b401\b/i.test(String(error.message));
 class Collector{
  constructor({executable,profile,spawnProcess=spawn,timeoutMs=20000}){Object.assign(this,{executable,profile,spawnProcess,timeoutMs});this.sequence=0;this.pending=new Map();this.proc=null;this.ready=null;this.busy=null;}
  request(method,params){
@@ -43,7 +45,7 @@ class Collector{
    readline.createInterface({input:proc.stdout}).on('line',line=>{
     let m;try{m=JSON.parse(line);}catch{return;}
     const task=this.pending.get(m.id);if(!task)return;this.pending.delete(m.id);clearTimeout(task.timer);
-    if(m.error)task.reject(new Error('Official quota read failed (code '+String(m.error.code)+'). Check existing sign-in and access.'));else task.resolve(m.result);
+    if(m.error)task.reject(Object.assign(new Error('Official quota read failed (code '+String(m.error.code)+'). Check existing sign-in and access.'),signedOut(m.error)?{actionRequired:'sign-in'}:{}));else task.resolve(m.result);
    });
    await this.request('initialize',{clientInfo:{name:'local_codex_pace',title:'Local Codex Pace',version:'0.2.0'}});
    proc.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n');

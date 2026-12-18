@@ -9,9 +9,9 @@ const data=app.isPackaged&&process.platform==='darwin'
 const iconPath=path.join(root,process.platform==='darwin'?'pacer-strip.png':'pacer-strip.ico');
 app.setName(I.APP_NAME);if(process.platform==='win32')app.setAppUserModelId(I.APP_ID);
 fs.mkdirSync(data,{recursive:true});app.setPath('userData',data);app.setPath('sessionData',path.join(data,'session'));
-const prefPath=path.join(data,'placement.json'),verify=process.argv.includes('--verify');let actionTrace=[],win,tray,quitting=false,saveTimer,pollTimer,probeTimer,bars=[],geometryError=null,last=[M.off('Codex','connecting','Reading the existing local Pacer.'),M.off('Claude','connecting','Reading the existing local Pacer.')];
+const prefPath=path.join(data,'placement.json'),verify=process.argv.includes('--verify');let actionTrace=[],win,tray,quitting=false,saveTimer,pollTimer,requestTimer,probeTimer,bars=[],geometryError=null,last=[M.off('Codex','connecting','Reading the existing local Pacer.'),M.off('Claude','connecting','Reading the existing local Pacer.')];
 let userBoundsGesture=false;let identityTimer=null;let desktopOpening=null,modeQueue=Promise.resolve();function serialMode(action){const next=modeQueue.then(action);modeQueue=next.catch(()=>{});return next;}let localReadAt=null,fullScreen,detailWin,nativeWatcher,nativeHoverInside=false,readingStore;let expanded=false,compactBounds=null,expandedChosen=null,hoverInterval,resizeRelease,moveRelease;const hover=new E.Hover({enterDelay:400,leaveDelay:0,reopenDelay:0});let dashboardData=[Dashboard.build('Codex',null),Dashboard.build('Claude',null)];
-let checks,refreshes;
+let checks,refreshes,recovery;
 const refreshAll=require('./providers/provider-refresh.cjs').batch({
  selected:()=>settings.providers,
  async check(name){
@@ -59,7 +59,15 @@ const duetReader=require('./providers/duet-reader.cjs').create({
  enabled:()=>process.platform==='win32'&&settings.providers.includes('Claude'),
  changed:()=>{if(!quitting){send();phoneShare.notify()}}
 });
-const agentBridge=require('./agents/agent-bridge.cjs').create({node:isMac?process.execPath:path.join(installation,'collectors','runtime','node.exe')});
+const agentCommand={node:isMac?process.execPath:path.join(installation,'collectors','runtime','node.exe'),cli:path.join(root,'agents','agent-cli.cjs')};
+const agentBridge=require('./agents/agent-bridge.cjs').create({...agentCommand,limitFile:path.join(data,'limit-memory.local.json')});
+// Team mode: off by default. When on, the snapshot goes to the team server after readings, at most once a minute.
+const teamShare=require('./team/team-share.cjs').sharer({log:message=>console.warn('Pacer team mode: '+message)});
+// Agents can ask for a new reading when theirs is too old (see refresh-request.cjs).
+const agentRequests=require('./agents/refresh-request.cjs').listener({
+ dir:path.join(require('node:os').homedir(),'.pacer'),enabled:()=>!quitting&&settings.agents.enabled,renew:renewForAgent
+});
+const attemptLog=require('./providers/attempt-log.cjs').create({file:path.join(data,'reading-attempts.local.json')});
 let agentReportError=false,keyNotice=null,keyConflict='';
 const hotkeys=require('./settings/shortcuts.cjs').controller({
  os:globalShortcut,watch:require('./settings/shortcut-native.cjs').watch,mac:isMac,
@@ -82,6 +90,7 @@ const WeeklyHistory=require('./usage/weekly-history-store.cjs');function createR
 readingStore=createReadings();
 checks=createManualChecks(readingStore);
 refreshes=createRefreshes();
+recovery=createRecovery(readingStore);
 const sourceManager=Sources.create({config:sourceConfig,reachable:async port=>!!(await L.read(port)),exists:fs.existsSync,running:file=>new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command','$pacerFile=$env:PACER_LAUNCHER_PATH; $pacerName=[IO.Path]::GetFileNameWithoutExtension($pacerFile); $pacerFound=@(Get-Process -Name $pacerName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $pacerFile }); if($pacerFound.Count -gt 0){"running"}else{"stopped"}'],{windowsHide:true,timeout:10000,env:{...process.env,PACER_LAUNCHER_PATH:file}},(err,out)=>resolve(Sources.processState(err,out)))),launch:file=>new Promise((resolve,reject)=>{const child=require('node:child_process').spawn(file,[],{cwd:path.dirname(file),windowsHide:true,detached:true,stdio:'ignore'});child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});})});
 function saveSourceState(){fs.writeFileSync(path.join(data,'SOURCE-LAUNCH-STATUS.json'),JSON.stringify({checkedAt:new Date().toISOString(),state:[...sourceManager.states.values()],recovery:sourceManager.recoveryState(),launchAttempts:[...sourceManager.attempts.keys()],windowsAutostart:false},null,2));}
 const detectCli=Setup.discovery({
@@ -125,6 +134,7 @@ async function applySettings(value,options){
  readingStore=createReadings();
  checks=createManualChecks(readingStore);
  refreshes=createRefreshes();
+ recovery=createRecovery(readingStore);
  last=Setup.names.map(n=>M.off(n,'connecting','Waiting for usage.'));
  dashboardData=Setup.names.map(n=>Dashboard.build(n,null));
  send();
@@ -195,7 +205,11 @@ function retrieve(){return serialMode(retrieveDesktop);}async function retrieveD
 function publish(name,pair){
  const index=Setup.names.indexOf(name);
  last[index]=pair.model;dashboardData[index]=pair.dashboard;
+ attemptLog.record(name,pair.dashboard.collection);
+ agentBridge.remember(settings,dashboardData,{team:teamShare.view().enabled});
  if(settings.agents.enabled)agentReportError=!agentBridge.update(settings,dashboardData);
+ // Runs in the background and never throws. With team mode off it returns at once without any network call.
+ teamShare.reading(at=>({report:agentBridge.full(settings,dashboardData,at),history:readingStore.history?.daily(settings.schedule,settings.providers,at)??[]}));
  localReadAt=new Date().toISOString();
  send();phoneShare.notify();
 }
@@ -224,7 +238,7 @@ function createRefreshes(){
    return L.read(Sources.SOURCES.find(s=>s.name===name).port);
   },
   receive(name,raw,manual){
-   if(quitting||checks.busy(name)||!settings.providers.includes(name))return;
+   if(quitting||checks.busy(name)||!manual&&recovery.busy(name)||!settings.providers.includes(name))return;
    const pair=readingStore.update(name,raw);
    if(isMac||name==='Gemini'){
     const observed=Date.parse(pair.model.collection.sourceObservedAt);
@@ -242,6 +256,36 @@ function createRefreshes(){
   }
  });
 }
+// Early retries and readings for agents. They stay quiet: the check button keeps showing the user's own checks.
+function createRecovery(store){
+ return require('./providers/reading-recovery.cjs').create({
+  async force(name){
+   if(isMac||name==='Gemini')return name==='Gemini'?gemini.read(true):mac.read(name,true);
+   refreshes.cancel(name);
+   return (await L.refresh(name))?.raw??L.read(Sources.SOURCES.find(s=>s.name===name).port);
+  },
+  status:name=>isMac||name==='Gemini'?null:L.read(Sources.SOURCES.find(s=>s.name===name).port),
+  publish(name,raw){
+   if(quitting||readingStore!==store||checks.busy(name)||!settings.providers.includes(name))return;
+   if(!isMac&&name!=='Gemini')sourceManager.observe(name,!!raw);
+   publish(name,store.update(name,raw));
+  }
+ });
+}
+function renewForAgent(name){
+ if(!settings.providers.includes(name)||checks.busy(name))return;
+ const port=Sources.SOURCES.find(s=>s.name===name)?.port;
+ return require('./providers/reading-recovery.cjs').forAgent({
+  renew:n=>recovery.renew(n),
+  offline:n=>!isMac&&n!=='Gemini'&&readingStore.view(n).model.collection.state==='offline',
+  async relaunch(n){
+   const found=await sourceManager.recover([n]);
+   if(found.length)saveSourceState();
+   return found;
+  },
+  answers:async()=>quitting||!!await L.read(port)
+ })(name);
+}
 function checkSource(name){
  if(quitting||!settings.providers.includes(name))return;
  if(isMac||name==='Gemini')return refreshes.poll(name,true);
@@ -251,11 +295,13 @@ function checkSource(name){
 async function poll(names=Setup.names){
  if(quitting)return;
  if(names.includes('Claude'))duetReader.poll();
- const selected=names.filter(name=>settings.providers.includes(name)&&!checks.busy(name));
+ const selected=names.filter(name=>settings.providers.includes(name)&&!checks.busy(name)&&!recovery.busy(name));
  await Promise.all(selected.map(name=>refreshes.poll(name)));
 }
 const needsWeeklyRefresh=require('./usage/reset-check.cjs').create();
 function pollScheduled(){
+ if(quitting)return;
+ recovery.tick(dashboardData.filter(row=>enabled(row)&&!checks.busy(row.name)));
  if(phoneShare.active||win?.isVisible()||fullScreen?.active)return poll();
  // Check every enabled provider for rollover while the dashboard is hidden.
  if(!localReadAt||Date.now()-Date.parse(localReadAt)>=60000)return poll();
@@ -325,7 +371,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on('second-instance',(_event,args)=>handleInstance(args));
  app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{if(process.argv.includes('--quit-strip')){quitting=true;app.quit();return;}hotkeys.suspend();
   try{hotkeys.restore(settings.shortcuts)}catch{keyNotice='Your saved shortcuts aren’t valid. Choose different shortcuts in Settings.'}
-  setupWindow=require('./setup-window.cjs')({dashboard:()=>fullScreen?.active?fullScreen.window:null,hotkeys,resumeKeys:()=>{if(!quitting&&win)hotkeys.resume()},getSettings:()=>({...settings,agentInfo:agentBridge.info(settings,dashboardData),theme:prefs.fullscreen.theme}),apply:applySettings,check:setupCheck});if(!settings.completed){if(!await setupWindow.open()){app.quit();return;}prefs.fullscreen={...prefs.fullscreen,active:true};}ensureSources();if(!isMac&&process.argv.includes('--install-shortcut'))try{installShortcut();}catch(e){fs.writeFileSync(path.join(data,'shortcut-error.txt'),e.message);}
+  setupWindow=require('./setup-window.cjs')({dashboard:()=>fullScreen?.active?fullScreen.window:null,hotkeys,resumeKeys:()=>{if(!quitting&&win)hotkeys.resume()},getSettings:()=>({...settings,agentInfo:agentBridge.info(settings,dashboardData),team:teamShare.view(),theme:prefs.fullscreen.theme}),apply:teamShare.applying(applySettings,agentCommand),check:setupCheck});if(!settings.completed){if(!await setupWindow.open()){app.quit();return;}prefs.fullscreen={...prefs.fullscreen,active:true};}ensureSources();if(!isMac&&process.argv.includes('--install-shortcut'))try{installShortcut();}catch(e){fs.writeFileSync(path.join(data,'shortcut-error.txt'),e.message);}
   const trusted=e=>fullScreen?.isTrusted(e)||([win?.webContents,detailWin?.webContents].includes(e.sender)&&e.senderFrame?.url===pathToFileURL(path.join(root,'index.html')).href);
   ipcMain.on('strip-ready',e=>{if(trusted(e)){send();poll();}});ipcMain.on('strip-action',(e,action)=>{if(!trusted(e))return;actionTrace.push(action);if(actionTrace.length>12)actionTrace.shift();if(action==='settings'||action==='agent-settings')setupWindow.open(fullScreen.active?fullScreen.window:win,action==='agent-settings'?'agents':'usage');else if(action==='phone')openPhone();else if(action==='fullscreen')fullScreen.enter().catch(()=>{});else if(action==='exit-fullscreen')fullScreen.exit();else if(action==='fullscreen-display-menu')fullScreen.displayMenu();else if(action==='fullscreen-theme'&&fullScreen.isTrusted(e))fullScreen.toggleTheme();else if(action==='pin')top(!prefs.alwaysOnTop);else if(action==='orientation')setOrientation(prefs.orientation==='vertical'?'horizontal':'vertical');else if(action==='menu')menu();else if(action==='hide'){collapseDashboard(true);win.hide();}else if(action==='expand-dashboard')expandDashboard(true);else if(action==='collapse-dashboard')collapseDashboard(true);else if(action==='keep-dashboard-open'){hover.manual=!hover.manual;send();}else if(action==='dashboard-keyboard'&&expanded){hover.manual=true;send();}else if(action==='hover-enter'){nativeHoverInside=true;tickHover();}else if(action==='hover-leave')tickHover();else if(action==='editing-start')hover.hold('editing',true,Date.now());else if(action==='editing-end')hover.hold('editing',false,Date.now());else if(action==='gesture-start')hover.hold('gesture',true,Date.now());else if(action==='gesture-end')hover.hold('gesture',false,Date.now());else if(action==='check-all')refreshAll.run();else if(action.startsWith('check-')){const provider=Setup.names.find(n=>action==='check-'+n.toLowerCase());if(provider)checkSource(provider);}else if(action==='refresh-local')poll();else if(action==='open-codex'||action==='open-claude')shell.openExternal('http://127.0.0.1:'+(action==='open-codex'?4317:4318));});
   fullScreen=Fullscreen({BrowserWindow,Menu,screen,root,path,fs,data,prefs,iconPath,identity:I,compact:()=>win,collapse:collapseDashboard,persist,send,poll,retrieveCompact:retrieve,quitting:()=>quitting});
@@ -337,7 +383,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
   ipcMain.handle('phone-control',(e,id,enabled)=>phoneWindow.trusted(e)&&typeof id==='string'&&typeof enabled==='boolean'&&phoneShare.setControl(id,enabled));
   ipcMain.handle('phone-state',e=>phoneWindow.trusted(e)?phoneShare.state():null);ipcMain.handle('phone-start',(e,address)=>phoneWindow.trusted(e)&&typeof address==='string'?enterMobile(address):null);ipcMain.handle('phone-stop',async e=>{if(!phoneWindow.trusted(e))return null;return phoneShare.stop();});ipcMain.handle('phone-pair',e=>phoneWindow.trusted(e)?phoneShare.newPairing():null);ipcMain.handle('phone-forget',(e,id)=>phoneWindow.trusted(e)&&typeof id==='string'?phoneShare.forget(id):false);
   tray=new Tray(icon());tray.setToolTip('Pacer Preview — double-click to show');tray.on('double-click',retrieve);tray.setContextMenu(Menu.buildFromTemplate([{label:'Return to desktop',click:retrieve},{label:'Settings…',click:()=>setupWindow.open(fullScreen?.active?fullScreen.window:win?.isVisible()?win:undefined)},{label:'Mobile View / paired devices',click:openPhone},{label:'Strip options',click:async()=>{await retrieve();menu();}},{type:'separator'},{label:'Quit Pacer',click:()=>{quitting=true;app.quit();}}]));
-  require('electron').powerMonitor.on('suspend',()=>hotkeys.cancelPress()).on('lock-screen',()=>hotkeys.cancelPress()).on('resume',()=>poll());pollTimer=setInterval(pollScheduled,15000);poll();
+  require('electron').powerMonitor.on('suspend',()=>hotkeys.cancelPress()).on('lock-screen',()=>hotkeys.cancelPress()).on('resume',()=>{recovery.wake();poll()});pollTimer=setInterval(pollScheduled,15000);requestTimer=setInterval(()=>agentRequests.tick(),500);poll();
   await configureCompact();startDesktopWork();if(prefs.fullscreen.active)await fullScreen.enter();
   if(prefs.mobile?.enabled){
    const chosen=prefs.mobile.transport;
@@ -345,5 +391,5 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
    enterMobile(address,{restore:true,pair:false}).then(s=>{if(!s.active&&!s.retrying&&!quitting)openPhone()});
   }
   for(const event of ['display-added','display-removed','display-metrics-changed'])screen.on(event,metrics);readyForInstance=true;for(const args of pendingInstances.splice(0))handleInstance(args);if(process.argv.includes('--measure-mobile-smoke'))setTimeout(()=>measureMobile(true),1000);if(process.argv.includes('--measure-mobile'))setTimeout(()=>measureMobile(),1000);if(process.argv.includes('--verify-mobile-restart-finish'))setTimeout(()=>verifyMobileRestart('finish'),1500);if(process.argv.includes('--verify-mobile'))setTimeout(verifyMobile,1000);if(process.argv.includes('--mobile-state'))setTimeout(mobileState,1000);if(process.argv.includes('--pair-tailscale'))pairTailscale();else if(process.argv.includes('--mobile-view'))openPhone();
- });app.on('before-quit',()=>{quitting=true;duetReader.dispose();hotkeys.dispose();refreshAll.stop();refreshes.stop();mac?.close();if(settings.completed)persist();phoneShare.dispose();clearInterval(pollTimer);clearInterval(probeTimer);clearInterval(hoverInterval);clearTimeout(resizeRelease);clearTimeout(moveRelease);clearTimeout(saveTimer);globalShortcut.unregisterAll();nativeWatcher?.kill();tray?.destroy();});
+ });app.on('before-quit',()=>{quitting=true;duetReader.dispose();hotkeys.dispose();refreshAll.stop();refreshes.stop();mac?.close();if(settings.completed)persist();phoneShare.dispose();clearInterval(pollTimer);clearInterval(requestTimer);clearInterval(probeTimer);clearInterval(hoverInterval);clearTimeout(resizeRelease);clearTimeout(moveRelease);clearTimeout(saveTimer);globalShortcut.unregisterAll();nativeWatcher?.kill();tray?.destroy();});
 }
