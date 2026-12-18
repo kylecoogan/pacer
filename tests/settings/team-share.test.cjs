@@ -417,3 +417,16 @@ test('saving team settings keeps the token only in protected storage and install
  assert.equal(net.calls.length,1);
  assert.deepEqual(logs,[]);
 });
+test('saved decisions never leave this computer: the team snapshot is the same with and without them',t=>{
+ const now=Math.floor(Date.now()/minute)*minute,home=tempHome(t),data=JSON.stringify,dashboard=['Codex','Claude'].map(n=>fixture(n,'weighted',now)),{decisions}=require(path.join(app,'agents/decisions.cjs'));
+ const made=()=>{
+  const full=bridge({home}).full(settings(),dashboard,now);
+  return snapshot({report:full,history:claudeHistory(home,now).daily(settings().schedule,settings().providers,now)});
+ };
+ const before=data(made()),dir=path.join(home,'.pacer');
+ fs.mkdirSync(dir,{recursive:true});
+ const saved=decisions(dir).save({text:'Private words of the user',agent:'claude',ends:'never',option:'more'},{report:bridge({home}).full(settings(),dashboard,now),now});
+ assert.equal(decisions(dir).list({now}).decisions.length,1);
+ const after=data(made());
+ assert.equal(after,before);assert.ok(!after.includes(saved.id)&&!after.includes('Private words')&&!/decision/i.test(after));
+});

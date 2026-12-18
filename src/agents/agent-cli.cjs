@@ -4,6 +4,8 @@ const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
 const {plan,handoff,names,reasons,optionLines,meanwhile,clock,span}=require('./agent-advice.cjs');
 const memory=require('./hook-memory.cjs');
 const {ask,answered}=require('./refresh-request.cjs');
+const {decisions,applying}=require('./decisions.cjs');
+const {fieldsOf,planLines}=require('./decision-command.cjs');
 const {memberName}=require('../team/team-rules.cjs');
 const usage=`Pacer · Local budget checks
 
@@ -74,6 +76,10 @@ JSON fields (every result has version: 1; times are ISO strings, ages in seconds
     limits[] (limit, left, resetAt, secondsUntilReset, status, and for the week aheadBy),
     hardFacts[] (kind, limit, text), workerCap (requested and maximum, or null),
     unusedAtReset (an estimate in % of the week, or null), note, alternatives, handoff,
+    decisions[] (the user's saved decisions that cover the request, newest first, three
+    at most: id, text, provider, model, limit, project, option, ends, endsAt, savedAt,
+    changedAt, savedBy, changed: what is different since then), moreDecisions (how many
+    more cover it), decisionProblem (a damaged decision file, or null),
     and providers[]: name, state, reasons, asOf,
     weekLeft, todayLeft, budget, estimated, dayEnds, resetAt, recheckAt, aheadBy,
     session, fable, banked, old, lastKnown, lastAttempt. Also old (true when there is
@@ -204,6 +210,14 @@ function context(report,host,now,options={}){
 }
 const wrap=(host,message)=>host==='antigravity'?{injectSteps:[{systemMessage:{systemMessage:message}}]}:
  {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:message}};
+// The user's saved decisions that cover this request. Whatever goes wrong here, the usage numbers still come through.
+function remembered(file,report,options,now){
+ const nothing={shown:[],more:0,prefer:null};
+ try{
+  const {decisions:found,damaged}=decisions(path.dirname(file)).list({report,now});
+  return {saved:found.length?applying(found,plan(report,options,now),options,process.cwd()):nothing,damaged};
+ }catch{return {saved:nothing,damaged:['decisions']}}
+}
 const statusFile=()=>process.env.PACER_STATUS_FILE||path.join(os.homedir(),'.pacer','agent-status.local.json');
 function main(argv){
  const [cmd='status',...args]=argv;
@@ -233,7 +247,8 @@ function main(argv){
  if(cmd==='hook'){
   // The hook runs at every prompt, so it never asks for a reading or waits for one.
   const {report}=load(file);
-  const found=warning(report,options.host,now,options);
+  const asked={...options,provider:options.provider??hostNames[options.host]};
+  const found=warning(report,options.host,now,{...options,prefer:remembered(file,report,asked,now).saved.prefer});
   // The input can hold the entire user prompt. Only the session id is used, to tell each session once.
   if(!found){if(!process.stdin.isTTY)process.stdin.resume();return 0}
   return memory.session(process.stdin).then(id=>{
@@ -241,14 +256,17 @@ function main(argv){
    return 0;
   });
  }
- const decide=(report,problem)=>{const at=Date.now();return {answer:plan(report,{...options,problem},at),handoff:handoff(report,options,at).handoff}};
+ const decide=(report,problem)=>{
+  const at=Date.now(),{saved,damaged}=cmd==='plan'?remembered(file,report,options,at):{};
+  return {answer:plan(report,{...options,problem,prefer:saved?.prefer},at),saved,damaged,handoff:handoff(report,options,at).handoff};
+ };
  const show=found=>print(cmd,options,found);
  if(cmd!=='plan'||options.noWait){const {report,problem}=load(file);return show(decide(report,problem))}
  const allowed=n=>!options.available||options.available.includes(n);
  return current(file,decide,answer=>answer.requested?[answer.requested]:answer.provider?[answer.provider]:names.filter(allowed)).then(show);
 }
-function print(cmd,options,{answer,handoff}){
- if(options.json)console.log(JSON.stringify(cmd==='plan'?{...answer,handoff}:answer));
+function print(cmd,options,{answer,handoff,saved,damaged}){
+ if(options.json)console.log(JSON.stringify(cmd==='plan'?{...answer,...fieldsOf(saved,damaged),handoff}:answer));
  else{
   for(const p of answer.providers)console.log(summary(p));
   if(cmd==='plan'||!answer.asOf)console.log(answer.action.toUpperCase()+' · '+answer.message+
@@ -258,6 +276,7 @@ function print(cmd,options,{answer,handoff}){
    for(const fact of answer.hardFacts)console.log('Fixed · '+fact.text);
    if(answer.options.length)console.log(['Options for the user:',...optionLines(answer.options),answer.note].join('\n'));
    else if(answer.action!=='ask'&&answer.action!=='verify')console.log('Suggestion · '+answer.suggestion.text+' Reason: '+answer.suggestion.reason+'.');
+   for(const row of planLines(saved,damaged))console.log(row);
   }
  }
  return answer.asOf?0:3;

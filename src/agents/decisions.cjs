@@ -186,4 +186,36 @@ function decisions(dir){
    try{patient(()=>fs.unlinkSync(fileOf(id)))}catch(error){if(error.code==='ENOENT')fail('There is no saved decision '+id+'.');throw error}
   }};
 }
-module.exports={decisions,inProject,situation,optionIds,limits,maxText};
+const states={open:'open for work',spent:'today’s budget used up',limited:'a limit used up',reserved:'the reserve reached',unscheduled:'outside the planned hours',
+ 'low-five-hour':'five-hour limit low','low-fable':'Fable limit low'};
+const inWords=state=>state.split(' ').map(s=>states[s]??s).join(', ');
+const pace=n=>n===0?'on plan':Number(Math.abs(n).toFixed(1))+' points '+(n>0?'ahead of':'behind')+' plan';
+// What is different since the user decided, in words. Empty when nothing important is. A general preference is meant
+// to outlast a reset, so a new week is no change for it.
+function changes(d,row){
+ const then=d.seen[row?.name],now=situation(row);
+ if(!then||!now)return [];
+ const found=[];
+ if(then.state!==now.state)found.push('then '+inWords(then.state)+', now '+inWords(now.state));
+ if(then.ahead!==null&&now.ahead!==null&&Math.abs(now.ahead-then.ahead)>=10)found.push('then '+pace(then.ahead)+', now '+pace(now.ahead));
+ if(d.ends!=='never'&&Math.abs(now.reset-then.reset)>hour)found.push('the weekly reset has moved');
+ return found;
+}
+// Different limits of one provider can have different decisions side by side.
+const clash=(a,b)=>a.option&&b.option&&a.option!==b.option&&(a.limit===b.limit&&a.model===b.model||[a,b].some(d=>!d.limit&&!d.model));
+const shownAtOnce=3;
+// The active decisions that cover one `pacer plan` request, newest first. found: from list(). answer: from plan().
+// options: the request. folder: where the agent works. Where two name different options, the newer one counts. The
+// older one is only set aside, so it returns when the newer one ends. prefer: the option to suggest, for plan().
+function applying(found,answer,options,folder){
+ const wanted=options.model?'Claude':options.provider??null,target=wanted??answer.provider;
+ const covers=d=>d.active&&(!d.model||d.model===options.model)&&
+  (!d.provider||(wanted?d.provider===wanted:!options.available||options.available.includes(d.provider)))&&(!d.project||inProject(d.project,folder));
+ const all=found.filter(covers),kept=all.filter((d,i)=>!all.slice(0,i).some(newer=>(!newer.provider||!d.provider||newer.provider===d.provider)&&clash(newer,d)));
+ const row=d=>answer.providers.find(p=>p.name===(d.provider??target));
+ const first=kept.find(d=>!d.provider||d.provider===target);
+ return {shown:kept.slice(0,shownAtOnce).map(d=>({...d,changed:changes(d,row(d))})),more:all.length-Math.min(kept.length,shownAtOnce),
+  // Another provider needs the user's yes each time, so an earlier decision never makes that the suggestion.
+  prefer:first?.option&&first.option!=='other'?{option:first.option,text:first.text,at:first.changedAt}:null};
+}
+module.exports={decisions,applying,optionIds,limits,maxText};

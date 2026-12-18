@@ -349,6 +349,12 @@ function plan(report,options={},now=Date.now()){
   result=result.action==='proceed'?{...result,message}:{...result,action:'slow',workers:Math.min(1,within(options.workers,0,64,1)),message};
  }
  const answer=explain(result,report,options,now);
+ // The user's own earlier choice (decisions.cjs) is the suggestion when it is still one of the options. Nothing else changes.
+ const before=options.prefer&&answer.options.find(o=>o.id===options.prefer.option);
+ if(before){
+  for(const o of answer.options)o.suggested=o===before;
+  answer.suggestion={option:before.id,text:before.label+'.',reason:'the user decided on '+clock(options.prefer.at)+': “'+options.prefer.text+'”'};
+ }
  if(answer.action==='ask'){
   const first=answer.message.slice(0,answer.message.indexOf(' Ask whether to'));
   answer.message=first+(answer.options.length?' Offer the user the options and let them decide.'+meanwhile(p)+' Suggested: '+answer.suggestion.text+' Reason: '+answer.suggestion.reason+'.':

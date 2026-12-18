@@ -58,4 +58,11 @@ function command([verb,...args],{dir,report}){
  }
  throw Error('Use pacer decision save, list, change or remove. Run pacer --help.');
 }
-module.exports={command,line,covers,until,view,damage};
+// For `pacer plan`: the decisions that cover the request, as JSON fields and as text lines.
+const fieldsOf=(saved,damaged)=>({decisions:saved.shown.map(d=>({...view(d),changed:d.changed})),moreDecisions:saved.more,decisionProblem:damage(damaged)});
+function planLines(saved,damaged){
+ return [...(saved.shown.length?['Decided before by the user (a starting point, not an order):',
+  ...saved.shown.map(d=>'- “'+d.text+'” · '+covers(d)+' · '+until(d)+' · saved '+clock(d.savedAt)+' by '+d.agent+(d.changed.length?'. Changed since: '+d.changed.join('; ')+'.':''))]:[]),
+  ...(saved.more?[saved.more+' more: pacer decision list.']:[]),damage(damaged)].filter(Boolean);
+}
+module.exports={command,line,covers,until,view,damage,fieldsOf,planLines};
