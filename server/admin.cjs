@@ -4,7 +4,7 @@
 // Usage and exit codes: server/README.md, "Manage members in both services", or `node server/admin.cjs --help`.
 // Admin tokens come only from the environment or a hidden prompt, and are never printed.
 
-const { checkServer } = require('../src/team/sync-client.cjs');
+const { checkServer } = require('../src/team/team-rules.cjs');
 
 const USAGE = `Usage: node server/admin.cjs <command> <name>
 

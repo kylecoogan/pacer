@@ -16,8 +16,9 @@
 //                                    // send starts. Returns the send's promise, or null when none starts.
 // snapshot({ report, history })      // the body that is sent
 const os=require('node:os'),fs=require('node:fs');
-const {team,buildSnapshot,installCommand,memberName}=require('./team.cjs');
-const {client,checkServer}=require('./sync-client.cjs');
+const {team,buildSnapshot,installCommand}=require('./team.cjs');
+const {client}=require('./sync-client.cjs');
+const {memberName,checkServer}=require('./team-rules.cjs');
 const sendInterval=60000,settleTime=5000;
 // Server answers that repeat until the member changes the team settings.
 const refusals=['refused','unknown_member','invalid'];

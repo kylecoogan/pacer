@@ -1,15 +1,15 @@
 import React from 'react';
 import {Users} from 'lucide-react';
+import {handoffOptions} from '../../agents/agent-advice.cjs';
+import {memberName,checkServer} from '../../team/team-rules.cjs';
 // Which unattended answers mean this member takes handoffs. The value is saved with the agent preferences,
 // so it travels in the team snapshot.
-export const handoffChoices=[['proceed-or-slow','When Pacer says proceed or slow'],['proceed','Only when Pacer says proceed'],
- ['proceed-slow-or-solo','When Pacer says proceed, slow or solo']];
+export const handoffChoices=Object.entries(handoffOptions).map(([key,{choice}])=>[key,choice]);
 // A problem that blocks saving these team settings, or ''. The main process checks them again.
 export function teamIssue(team){
  if(!team?.enabled)return '';
- const server=team.server.trim();
- if(!/^https:\/\/[^\s/?#@]+(\/[^\s?#]*)?$/i.test(server)&&!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/[^\s?#]*)?$/i.test(server))return 'Enter the team server’s https address.';
- if(!/^[a-z0-9_-]{1,64}$/i.test(team.member.trim()))return 'Enter your member name: letters, digits, “_” or “-”.';
+ try{checkServer(team.server.trim())}catch{return 'Enter the team server’s https address.'}
+ try{memberName(team.member)}catch{return 'Enter your member name: letters, digits, “_” or “-”.'}
  if(!team.hasToken&&!team.token.trim())return 'Enter your member token.';
  return '';
 }

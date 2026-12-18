@@ -248,7 +248,7 @@ test('a network failure is logged quietly, never thrown, and the next due readin
  assert.equal(share.reading(both,now+30000),null,'no retry inside the minute');
  assert.equal(share.view().problem,'','a network failure is not a settings problem');
  down=false;
- assert.equal(await share.reading(both,now+60000),true);
+ assert.equal(await share.reading(both,now+60000),true,'the retry failed; logs: '+logs.join(' | '));
  assert.equal((await received(server)).reportedAt,new Date(now+60000).toISOString());
 });
 

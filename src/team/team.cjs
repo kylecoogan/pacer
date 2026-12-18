@@ -22,16 +22,10 @@ const os=require('node:os'),fs=require('node:fs'),path=require('node:path');
 const {randomUUID}=require('node:crypto');
 const {store}=require('./token-store.cjs');
 const {cache,cacheLimit}=require('./team-cache.cjs');
-const {client,checkServer}=require('./sync-client.cjs');
+const {client}=require('./sync-client.cjs');
+const {memberName,checkServer}=require('./team-rules.cjs');
 const {ageLimit}=require('../agents/agent-advice.cjs');
 const snapshotVersion=1,snapshotLimit=64*1024;
-const memberPattern=/^[a-z0-9_-]{1,64}$/;
-// Member names are case-insensitive on the command line and stored in lowercase.
-function memberName(text){
- const name=typeof text==='string'?text.trim().toLowerCase():'';
- if(!memberPattern.test(name))throw Error('Member names use 1 to 64 letters, digits, "_" or "-", with no dots.');
- return name;
-}
 function notConfigured(message){const e=Error(message);e.code='not_configured';return e}
 function team({home=os.homedir(),platform=process.platform}={}){
  const dir=path.join(home,'.pacer');
@@ -78,4 +72,4 @@ function buildSnapshot({report,history=[]}){
 function installCommand({enabled,home,node,cli}){
  return require('../agents/agent-links.cjs').linker({home,node,cli}).team(enabled===true);
 }
-module.exports={team,buildSnapshot,installCommand,memberName,snapshotVersion,staleAfter:ageLimit,cacheLimit};
+module.exports={team,buildSnapshot,installCommand,snapshotVersion,staleAfter:ageLimit,cacheLimit};

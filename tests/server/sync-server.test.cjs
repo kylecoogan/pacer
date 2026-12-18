@@ -121,7 +121,7 @@ test('snapshots over 64 KB, malformed snapshots and bad member names are refused
   assert.equal((await call('PUT', '/v1/snapshots/ada', ada, snapshot({ later: true }, 2))).status, 200,
     'A newer schema version is stored for readers to judge.');
 
-  for (const name of ['Ada', 'a.b', 'kyle.coordinator', '', 'a b', 'é', 'x'.repeat(65), 7, null]) {
+  for (const name of ['Ada', 'a.b', 'robin.coordinator', '', 'a b', 'é', 'x'.repeat(65), 7, null]) {
     const refused = await call('POST', '/v1/members', admin, { name });
     assert.equal(refused.status, 400, 'expected a refusal for ' + JSON.stringify(name));
     assert.equal(refused.body.error, 'invalid_name');

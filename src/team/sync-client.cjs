@@ -3,16 +3,9 @@
 //   unreachable  no answer, a timeout, a server error or an unreadable answer
 //   refused      the server rejected the token (401 or 403)
 //   unknown_member, too_large, invalid  other refusals the caller can report
+const {checkServer}=require('./team-rules.cjs');
 const responseLimit=2*1024*1024;
 function failure(code,message){const e=Error(message);e.code=code;return e}
-function checkServer(server){
- let url;
- try{url=new URL(server)}catch{throw failure('invalid','The team server address is not a valid URL.')}
- const loopback=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
- if(url.protocol!=='https:'&&!(url.protocol==='http:'&&loopback))throw failure('invalid','The team server address must use https.');
- if(url.username||url.password||url.search||url.hash)throw failure('invalid','The team server address must not include a user name, query or fragment.');
- return url.origin+url.pathname.replace(/\/+$/,'');
-}
 function client({server,token,timeoutMs=10000,fetch=globalThis.fetch}){
  const base=checkServer(server);
  async function call(method,route,body){
@@ -46,4 +39,4 @@ function client({server,token,timeoutMs=10000,fetch=globalThis.fetch}){
   sendSnapshot(name,snapshot){return call('PUT','/v1/snapshots/'+encodeURIComponent(name),snapshot)},
  };
 }
-module.exports={client,checkServer};
+module.exports={client};
