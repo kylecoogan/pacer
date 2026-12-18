@@ -62,6 +62,9 @@ async function startServer({ adminToken, port = 0 } = {}) {
       outgoing.end(JSON.stringify({ error: 'server_error', message: 'The sync server failed to answer.' }));
     }
   });
+  // Node closes an idle connection after 5 seconds by default. A client that reuses it at that moment gets a
+  // connection reset, which made tests with a pause of that length fail now and then.
+  server.keepAliveTimeout = 60000;
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', resolve);
