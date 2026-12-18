@@ -34,3 +34,7 @@ test('setting the clock back does not hold back the next start',async()=>{
  time-=2*3600000;
  await m.recover(['Codex']);await m.recover(['Codex']);assert.equal(launched.length,2);
 });
+test('no collector is opened when the app starts to quit during the check for a running one',async()=>{
+ let quitting=false;const {manager,launched}=fixture({quitting:()=>quitting,running:async()=>{quitting=true;return false}});
+ assert.deepEqual((await manager.ensure()).map(s=>s.state),['offline','offline']);assert.equal(launched.length,0);
+});

@@ -151,6 +151,38 @@
   "answers": "no:verify:0",
   "digest": "5913ab0b233b44a3aef36ae9a8e8ea262304d35b2b1cd983b70cbc289848338b"
  },
+ "signed out, then no answer": {
+  "answers": "no:verify:0",
+  "digest": "c5bbea12fed74689041476786a7345cc4afd2be9b782dfcc4b98bd65a5aca478"
+ },
+ "signed out, then no answer · Fable": {
+  "answers": "no:verify:0",
+  "digest": "c5bbea12fed74689041476786a7345cc4afd2be9b782dfcc4b98bd65a5aca478"
+ },
+ "five-hour limit unknown": {
+  "answers": "no:verify:0",
+  "digest": "1fbb8a5d1a0ad96ddcdbcadc7f4534a16489f64d189ed2a0859e68a72485decf"
+ },
+ "five-hour limit unknown · Fable": {
+  "answers": "no:verify:0",
+  "digest": "1fbb8a5d1a0ad96ddcdbcadc7f4534a16489f64d189ed2a0859e68a72485decf"
+ },
+ "Fable limit unknown": {
+  "answers": "yes:proceed:2",
+  "digest": "c081d60535d836a25459490cdb43a5df4fda41f78558e4b54876c580a7efe273"
+ },
+ "Fable limit unknown · Fable": {
+  "answers": "no:verify:0",
+  "digest": "24bd078e97d197e6cbf0d9053356e8453aa8c2ab84e4fb61dc58ea74f256e13f"
+ },
+ "new schedule": {
+  "answers": "no:verify:0",
+  "digest": "ec13d5a3a11ad2d7bc4918730c341748875438f611f078431ceeda38e260a44a"
+ },
+ "new schedule · Fable": {
+  "answers": "no:verify:0",
+  "digest": "ec13d5a3a11ad2d7bc4918730c341748875438f611f078431ceeda38e260a44a"
+ },
  "offline": {
   "answers": "no:verify:0",
   "digest": "b7ae0a534d0cb9b224e8ae82b0ce3955d7476b0e0c3640cc7eca2d8f5a781934"

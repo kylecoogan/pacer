@@ -210,3 +210,28 @@ test('a new schedule ends the remembered budget, not the reading',t=>{
  save({...before,schedule:{...schedule,startHour:12}});
  assert.deepEqual([answer().reason,row(answer()).weekLeft,row(answer()).todayLeft],['budget-unknown',80,null]);
 });
+test('with an expired sign-in, another account or a new schedule, agents get the missing number and no options',t=>{
+ const at=start+5*minute,options={provider:'Claude',workers:2};
+ const check=(report,reason,more={})=>{
+  const a=plan(report,{...options,...more},at);
+  assert.deepEqual([a.action,a.reason,a.workers,a.options,a.suggestion.option],['verify',reason,0,[],null]);
+  assert.equal(a.unusedAtReset,null);assert.equal(a.hardFacts[0].kind,'unverified');
+  assert.doesNotMatch(a.message+a.suggestion.text,/do more|room for more/i);
+  assert.equal(handoff(report,{...options,...more},at).handoff,false);
+  return a;
+ };
+ // Far behind plan, so that a known reading would offer to do more.
+ const behind={weekly:1,end:start+2*24*hour},p=pacer(t);
+ assert.ok(plan(p.read(claude(start,behind),start),options,start).options.some(o=>o.id==='more'));
+ p.read(expired,start+minute);
+ check(p.read(null,at),'sign-in');
+ const other=pacer(t),now={...behind,end:behind.end-12*hour};
+ other.read(claude(start,behind),start);
+ const switched=other.read(claude(at,{...now,session:null,fable:null}),at);
+ assert.equal(check(switched,'five-hour-unverified').limits.find(l=>l.limit==='five-hour').status,'unverified');
+ assert.equal(check(switched,'fable-unverified',{model:'fable'}).limits.find(l=>l.limit==='fable').status,'unverified');
+ const same=pacer(t),report=same.read(claude(at,behind),at);
+ Object.assign(report.accounts[0],{todayLeft:null,budget:null,dayEnds:null,delta:null});
+ const today=check(report,'budget-unknown').limits.find(l=>l.limit==='today');
+ assert.deepEqual([today.left,today.status],[null,'unverified']);
+});

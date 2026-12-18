@@ -1,6 +1,6 @@
 'use strict';
 // Every kind of reading against every unattended setting. tests/fixtures/handoff-answers.json holds what handoff
-// answered for them before `pacer plan` offered options (#16). handoff acts on a teammate's usage with nobody
+// answered for them on team-mode before `pacer plan` offered options (#16). handoff acts on a teammate's usage with nobody
 // there, so it must not change together with the advice. Regenerate only when a change to handoff is agreed:
 //   node tests/fixtures/handoff-cases.cjs <built agent-advice.cjs> > tests/fixtures/handoff-answers.json
 const {createHash}=require('node:crypto');
@@ -14,7 +14,9 @@ const readings={
  'ahead with a low five-hour':{delta:6,session:limit(6)},'today spent':{todayLeft:0},'outside the plan':{todayLeft:-2,budget:0},
  'nothing scheduled':{todayLeft:0,budget:0},'week used up':{weekLeft:0},'five-hour used up':{session:limit(0)},'Fable used up':{fable:limit(0,72)},
  'near the reserve':{weekLeft:4},'no Fable reading':{fable:null},'old five-hour reading':{session:limit(60,2,now-hour)},
- 'old reading':{observedAt:now-hour},'signed out':{state:'signin'},'offline':{state:'offline'},'no pace':{delta:null},'reset soon':{weekLeft:40,resetAt:now+10*hour}
+ 'old reading':{observedAt:now-hour},'signed out':{state:'signin'},'signed out, then no answer':{state:'signin',attempt:{at:now-60000,state:'error',reason:'no-answer'}},
+ 'five-hour limit unknown':{session:{...limit(60),left:null}},'Fable limit unknown':{fable:{...limit(60,72),left:null}},
+ 'new schedule':{todayLeft:null,budget:null,dayEnds:null,delta:null},'offline':{state:'offline'},'no pace':{delta:null},'reset soon':{weekLeft:40,resetAt:now+10*hour}
 };
 const settings=[];
 for(const handoff of ['proceed','proceed-or-slow','proceed-slow-or-solo'])for(const whenFast of ['slow','pause','continue'])for(const whenSpent of ['pause','solo'])

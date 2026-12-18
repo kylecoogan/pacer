@@ -53,15 +53,18 @@ function create({force,status,publish,now=Date.now,wait=ms=>new Promise(r=>setTi
 // renew(name)     // reads the provider once
 // offline(name)   // whether that read found no collector
 // relaunch(name)  // the source manager's recover(): resolves to the collectors it looked at, [] when none is due
+// save()          // writes the collectors' state to a file; the reading does not depend on it
 // answers(name)   // whether the collector answers now
-function forAgent({renew,offline,relaunch,answers,wait=ms=>new Promise(r=>setTimeout(r,ms))}){
+// quitting()      // whether the app is closing: then nothing is started, waited for or read again
+function forAgent({renew,offline,relaunch,save=()=>{},answers,quitting=()=>false,wait=ms=>new Promise(r=>setTimeout(r,ms))}){
  return async name=>{
   await renew(name);
-  if(!offline(name))return;
+  if(quitting()||!offline(name))return;
   const found=await relaunch(name);
+  if(found.length)try{save()}catch{}
   if(!found.some(source=>['starting','waiting','available'].includes(source.state)))return;
-  for(let tries=0;tries<10&&!await answers(name);tries++)await wait(500);
-  await renew(name);
+  for(let tries=0;tries<10&&!quitting()&&!await answers(name);tries++)await wait(500);
+  if(!quitting())await renew(name);
  };
 }
 module.exports={create,forAgent,delays,missed};

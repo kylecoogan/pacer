@@ -248,7 +248,8 @@ function optionsFor(result,p,row,prefs,workers,fable,now){
  const own=!p.old&&p.weekLeft>prefs.reserve&&(!row.session||session?.left>0);
  const behind=p.aheadBy!=null&&p.aheadBy<=-prefs.warnAhead,over=p.aheadBy>=prefs.warnAhead;
  const fableLow=fable&&!(p.fable?.left>10),fableGone=fable&&p.fable?.left===0,sessionLow=session&&session.left<=10;
- const room=own&&p.weekLeft-prefs.reserve>=5,model=fable?fableLow?'Opus':'Fable':null;
+ // More work needs to know what it takes from: today's budget and the pace, not only the week.
+ const planned=p.todayLeft!=null&&p.aheadBy!=null,room=own&&planned&&p.weekLeft-prefs.reserve>=5,model=fable?fableLow?'Opus':'Fable':null;
  const option=(id,label,means,extra={})=>({id,label,means,provider:name,model,workers,startAt:null,needsApproval:false,suggested:false,...extra});
  const estimate=f.spare===null?'':f.runsOut?' At this week’s average pace, the week runs out around '+clock(f.runsOut)+', '+span(reset-f.runsOut)+' before the reset (estimate).':
   ' At this week’s average pace, about '+Math.round(f.spare)+'% is left unused at the reset (estimate).';
@@ -284,7 +285,7 @@ function optionsFor(result,p,row,prefs,workers,fable,now){
  if(p.state==='limited'||p.state==='reserved'){
   order=fableGone&&own?['more','lighter','wait','prepare']:['other','wait','prepare'];
   suggested=fableGone&&own?'lighter':'other';
-  reason=fableGone&&own?'Fable is used up and Opus still has room':name+(p.state==='reserved'?' has reached your reserve':' is used up')+' and '+result.alternatives[0]+' is within plan';
+  reason=fableGone&&own?'Fable is used up and Opus '+(planned?'still has room':'does not use its limit'):(p.reasons[0]==='fable-limit'?'Fable':name)+(p.state==='reserved'?' has reached your reserve':' is used up')+' and '+result.alternatives[0]+' is within plan';
  }else if(p.state==='spent'||p.state==='unscheduled'){
   order=['more','essential',switching,'wait'];suggested='essential';
   reason=(p.state==='spent'?'today’s budget is used up':'no budget is planned for these hours')+' and '+away;

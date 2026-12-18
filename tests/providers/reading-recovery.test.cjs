@@ -68,3 +68,24 @@ test('agents cannot restart a collector more often than the app itself does',asy
  for(let i=0;i<3;i++){time+=6*minute;await renew('Claude')}
  assert.ok(launched.length>Sources.MAX_RECOVERY_CHECKS,'an answer from the collector resets the count');
 });
+// What an agent request does to a collector that has stopped. Each step is written down in order.
+function waiting(options={}){
+ const steps=[];
+ return {steps,renew:forAgent({renew:async()=>{steps.push('read')},offline:()=>true,
+  relaunch:async()=>{steps.push('restart');return [{state:'starting'}]},save:()=>{steps.push('save')},
+  answers:async()=>true,quitting:()=>false,wait:async()=>{},...options})};
+}
+test('a status file that cannot be written does not stop the second read after a restart',async()=>{
+ const good=waiting();await good.renew('Claude');
+ assert.deepEqual(good.steps,['read','restart','save','read']);
+ const full=waiting({save(){throw Error('disk full')}});await full.renew('Claude');
+ assert.deepEqual(full.steps,['read','restart','read']);
+});
+test('an agent request does not restart or read a collector while the app quits',async()=>{
+ let quitting=true;
+ const before=waiting({quitting:()=>quitting});await before.renew('Claude');
+ assert.deepEqual(before.steps,['read']);
+ quitting=false;
+ const during=waiting({quitting:()=>quitting,answers:async()=>{quitting=true;return false}});await during.renew('Claude');
+ assert.deepEqual(during.steps,['read','restart','save'],'no second read, and no more waiting');
+});

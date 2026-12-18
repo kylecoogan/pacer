@@ -151,6 +151,22 @@ test('every interactive answer in a wide grid is complete, within the rules, or 
  }
  assert.ok(offered>1000,String(offered));
 });
+test('unknown numbers never lead to doing more, whatever else is known',()=>{
+ const unknown=[{state:'signin'},{todayLeft:null,budget:null,dayEnds:null,delta:null},{delta:null},{session:{...limit(fixed,60,2),left:null}},{weekLeft:null},{fable:{...limit(fixed,60,72),left:null}}];
+ for(const patch of unknown)for(const base of [{},{delta:-12},{delta:10},{fable:limit(fixed,0,20)},{session:limit(fixed,0,2)},{session:limit(fixed,6,2)},{weekLeft:0},{weekLeft:3},{resetAt:fixed+10*hour,delta:-2}])for(const model of [undefined,'fable']){
+  if(patch.fable&&!model)continue;
+  const a=ask({...base,...patch},{model,workers:3},{reserve:5}),text=JSON.stringify([patch,base,model,a.options]);
+  assert.ok(!ids(a).includes('more'),text);assert.notEqual(a.suggestion.option,'more');assert.equal(a.unusedAtReset===null||patch.delta===null,true,text);
+  if(a.options.length)complete(a);
+  if(a.action==='verify')assert.deepEqual([a.options,a.suggestion.option],[[],null]);
+ }
+});
+test('Fable used up right after a schedule change: Opus can be offered, without claiming there is room in the plan',()=>{
+ const a=ask({fable:limit(fixed,0,20),todayLeft:null,budget:null,dayEnds:null,delta:null},{model:'fable'});
+ complete(a);assert.deepEqual(ids(a),['lighter','wait','prepare']);assert.doesNotMatch(a.suggestion.reason,/room/);
+ const b=ask({fable:limit(fixed,0,20),session:{...limit(fixed,60,2),left:null}},{model:'fable'});
+ assert.doesNotMatch(JSON.stringify(b),/Claude is used up/);
+});
 test('unattended answers have facts and a suggestion, and nobody to ask',()=>{
  const a=ask(ahead,{mode:'autonomous',workers:2});
  assert.deepEqual([a.action,a.workers,a.options,a.suggestion.option],['slow',1,[],null]);
