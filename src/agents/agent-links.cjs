@@ -94,13 +94,14 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
  }
  // The sh version of the Windows command. It runs Node directly, so cmd.exe never reparses the arguments, and
  // picks Node as pacer.cmd does. Git Bash would rewrite arguments that look like POSIX paths, so that is off.
+ // cygpath reads the path as UTF-8 whatever the user's locale, which Pacer itself still receives unchanged.
  function shellScript(){
   const location=file=>{
    const rel=path.relative(path.dirname(shell),file);
    return path.isAbsolute(rel)?quote(rel.replaceAll('\\','/')):'"$dir"/'+quote(rel.replaceAll('\\','/'));
   };
   return ['#!/bin/sh','# Pacer local CLI',
-   'self=$(/usr/bin/cygpath -am "$0") || { echo "Pacer: this command needs Git Bash. Use pacer.cmd instead." >&2; exit 127; }',
+   'self=$(LC_ALL=C.UTF-8 /usr/bin/cygpath -am "$0") || { echo "Pacer: this command needs Git Bash. Use pacer.cmd instead." >&2; exit 127; }',
    'dir=${self%/*}',
    'node='+location(node),
    'installed="${PROGRAMFILES:-$ProgramFiles}/nodejs/node.exe"',

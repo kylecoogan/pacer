@@ -15,7 +15,7 @@ const skip=!windows?'Only Windows installs both commands.':false;
 const skipSh=skip||(sh?false:'Git for Windows sh.exe was not found in the standard install folders.');
 
 function setup(t,options={}){
- const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer sh ó '));
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer sh ó 日本 '));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  fs.mkdirSync(path.join(home,'.claude'));
  const all={home,node:process.execPath,cli:path.join(app,'agents','agent-cli.cjs'),...options};
@@ -42,7 +42,7 @@ function echoApp(t){
  t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
  for(const part of ['agents','team'])fs.cpSync(path.join(app,part),path.join(folder,part),{recursive:true});
  const cli=path.join(folder,'agents','agent-cli.cjs');
- fs.writeFileSync(cli,'console.log(JSON.stringify({args:process.argv.slice(2),node:process.execPath,input:require("node:fs").readFileSync(0,"utf8")}));\n'+
+ fs.writeFileSync(cli,'console.log(JSON.stringify({args:process.argv.slice(2),node:process.execPath,locale:[process.env.LC_ALL??null,process.env.LANG??null],input:require("node:fs").readFileSync(0,"utf8")}));\n'+
   'console.error("to stderr");process.exitCode=7;\n');
  return cli;
 }
@@ -77,6 +77,17 @@ test('sh passes arguments, input, output and the exit code through unchanged',{s
  assert.deepEqual(JSON.parse(inSh('"$HOME/.local/bin/pacer" a').stdout).args,['a']);
  assert.deepEqual(JSON.parse(inSh('sh "$(cygpath -w "$HOME/.local/bin/pacer")" b').stdout).args,['b']);
  assert.deepEqual(JSON.parse(inSh('cd "$HOME/.local/bin" && ./pacer c && exit; sh pacer d >/dev/null; test $? = 7 || exit 1').stdout).args,['c']);
+});
+
+test('sh finds the command in a non-ASCII home under any locale, and leaves the locale as it was',{skip:skipSh},t=>{
+ const {links,inSh}=setup(t,{cli:echoApp(t)});
+ links.configure([],false);
+ for(const [script,locale] of [['export LC_ALL=C',['C',null]],['export LC_ALL=POSIX',['POSIX',null]],['export LANG=C',[null,'C']],['export LC_ALL=C.UTF-8',['C.UTF-8',null]]]){
+  const r=inSh('unset LC_ALL LANG LC_CTYPE; '+script+'; pacer "two words"');
+  assert.equal(r.status,7,script+': '+r.stderr);
+  const got=JSON.parse(r.stdout);
+  assert.deepEqual(got.args,['two words']);assert.deepEqual(got.locale,locale);
+ }
 });
 
 test('sh uses the installed Node if present, else the bundled one, as pacer.cmd does',{skip:skipSh},t=>{
