@@ -151,12 +151,62 @@ test('every interactive answer in a wide grid is complete, within the rules, or 
  }
  assert.ok(offered>1000,String(offered));
 });
+test('a provider that is not allowed is refused, however low its limits are',()=>{
+ const low=[{session:limit(fixed,6,2)},{fable:limit(fixed,6,72)},{session:limit(fixed,6,2),fable:limit(fixed,6,72)},{...ahead,session:limit(fixed,6,2)},{weekLeft:40,resetAt:fixed+10*hour,delta:-2}];
+ for(const claude of low)for(const model of [undefined,'fable'])for(const mode of ['interactive','autonomous'])for(const whenFast of ['slow','pause','continue'])
+ for(const [options,settings] of [[{},{allowed:['Codex']}],[{available:['Codex']},{}]]){
+  const a=ask(claude,{workers:2,model,mode,...options},{whenFast,...settings});
+  assert.deepEqual([a.action,a.reason,a.workers,a.options,a.suggestion.option,a.unusedAtReset],['verify','excluded',0,[],null,null]);
+  assert.equal(a.message,'Use only providers allowed for this task and in Pacer.');
+ }
+});
+test('more work is not planned for after a five-hour reset that comes too late for this week',()=>{
+ for(const model of [undefined,'fable'])for(const delta of [-2,10])for(const [weekly,session] of [[2,3],[2,2],[1,.95],[.5,.8],[4,4.9]]){
+  const a=ask({weekLeft:40,delta,resetAt:fixed+weekly*hour,session:limit(fixed,6,session)},{model});
+  complete(a);assert.ok(!ids(a).includes('more'),JSON.stringify(a.options));
+  assert.notEqual(a.suggestion.option,'wait','waiting would lose what is left of the week');
+ }
+ assert.equal(ask({weekLeft:40,delta:-2,resetAt:fixed+10*hour,session:limit(fixed,6,3)}).suggestion.option,'more','there is time after this one');
+});
+test('in the last day of the week no option speaks of later days',()=>{
+ for(const claude of [{...ahead},{...ahead,todayLeft:0},{todayLeft:0},{todayLeft:1},{todayLeft:0,budget:0}])for(const hours of [3,13,23]){
+  const a=ask({...claude,weekLeft:20,resetAt:fixed+hours*hour});
+  if(!pick(a,'more'))continue;
+  assert.doesNotMatch(pick(a,'more').means,/later days/);
+  if(pick(a,'wait')&&hours<8)assert.match(pick(a,'wait').means,/new week/);
+ }
+ assert.match(pick(ask({...ahead,weekLeft:8,resetAt:fixed+13*hour}),'more').means,/week can run out before the reset/);
+});
+test('changing to Opus always needs the user’s yes',()=>{
+ for(const session of [limit(fixed,60,2),limit(fixed,6,2)]){
+  const a=ask({fable:limit(fixed,6,72),session},{model:'fable'});
+  assert.deepEqual([pick(a,'more').model,pick(a,'more').needsApproval],['Opus',true]);
+  for(const b of [a,ask({...ahead,fable:limit(fixed,6,72),session},{model:'fable'})])
+   for(const o of b.options)if(o.model==='Opus'||/ on Opus/.test(o.means))assert.equal(o.needsApproval,true,o.id);
+ }
+});
+test('agents are not told to keep going on a used-up limit or into the reserve',()=>{
+ for(const [claude,options,settings] of [[{weekLeft:0}],[{session:limit(fixed,0,2)}],[{fable:limit(fixed,0,72)},{model:'fable'}],[{weekLeft:8},{},{reserve:10}]]){
+  const a=ask(claude,options,settings);
+  assert.ok(a.options.length);assert.doesNotMatch(a.message,/agreed work/);
+ }
+ assert.match(ask(ahead).message,/Keep agreed work going/);
+});
+test('the wording fits the numbers',()=>{
+ const spent=ask({weekLeft:30,resetAt:fixed+50.4*hour,delta:10});
+ assert.match(pick(spent,'keep').means,/just about lasts until the reset \(estimate\)/);
+ assert.doesNotMatch(JSON.stringify(spent.options),/about 0%/);
+ const behind=ask({weekLeft:95,resetAt:fixed+150*hour,delta:-20});
+ assert.match(pick(behind,'keep').means,/stay behind plan/);
+ const both=ask({fable:limit(fixed,6,72),session:limit(fixed,6,2)},{model:'fable'});
+ assert.match(both.message,/\. Five-hour limit 6% left/);assert.doesNotMatch(both.message,/\. five-hour/);
+});
 test('unknown numbers never lead to doing more, whatever else is known',()=>{
  const unknown=[{state:'signin'},{todayLeft:null,budget:null,dayEnds:null,delta:null},{delta:null},{session:{...limit(fixed,60,2),left:null}},{weekLeft:null},{fable:{...limit(fixed,60,72),left:null}}];
  for(const patch of unknown)for(const base of [{},{delta:-12},{delta:10},{fable:limit(fixed,0,20)},{session:limit(fixed,0,2)},{session:limit(fixed,6,2)},{weekLeft:0},{weekLeft:3},{resetAt:fixed+10*hour,delta:-2}])for(const model of [undefined,'fable']){
   if(patch.fable&&!model)continue;
   const a=ask({...base,...patch},{model,workers:3},{reserve:5}),text=JSON.stringify([patch,base,model,a.options]);
-  assert.ok(!ids(a).includes('more'),text);assert.notEqual(a.suggestion.option,'more');assert.equal(a.unusedAtReset===null||patch.delta===null,true,text);
+  assert.ok(!ids(a).includes('more'),text);assert.notEqual(a.suggestion.option,'more');if(a.action==='verify')assert.equal(a.unusedAtReset,null);
   if(a.options.length)complete(a);
   if(a.action==='verify')assert.deepEqual([a.options,a.suggestion.option],[[],null]);
  }
@@ -241,6 +291,16 @@ test('the hook speaks up when usage would be lost at a near reset, and not when 
  c.publish({weekLeft:40,resetAt:Date.now()+10*hour,delta:-2});
  fs.writeFileSync(path.join(c.home,'.pacer','hook-seen.local.json'),'{broken');
  assert.ok(c.run(['hook','--host','claude'],'not json'),'damaged memory or input never hides the options');
+});
+test('the hook says nothing for a provider that is not allowed or with alerts off',t=>{
+ const c=command(t),low={session:limit(Date.now(),6,2)};
+ c.publish(low);assert.ok(c.run(['hook','--host','claude']));
+ c.publish(low,{allowed:['Codex']});assert.equal(c.run(['hook','--host','claude']),'');
+ for(const claude of [low,ahead,{weekLeft:40,resetAt:Date.now()+10*hour,delta:-2}]){
+  c.publish(claude,{alerts:false});assert.equal(c.run(['hook','--host','claude']),'');
+ }
+ c.publish({weekLeft:0});
+ assert.doesNotMatch(hookText(c.run(['hook','--host','claude'])),/agreed work/);
 });
 test('every linked agent is told to offer options, treat old choices as a start and count the user’s hours',t=>{
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer options '));

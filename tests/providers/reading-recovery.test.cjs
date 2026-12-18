@@ -86,6 +86,13 @@ test('an agent request does not restart or read a collector while the app quits'
  const before=waiting({quitting:()=>quitting});await before.renew('Claude');
  assert.deepEqual(before.steps,['read']);
  quitting=false;
- const during=waiting({quitting:()=>quitting,answers:async()=>{quitting=true;return false}});await during.renew('Claude');
+ let asked=0;
+ const during=waiting({quitting:()=>quitting,answers:async()=>{asked++;quitting=true;return false}});await during.renew('Claude');
+ assert.equal(asked,1);
  assert.deepEqual(during.steps,['read','restart','save'],'no second read, and no more waiting');
+});
+test('the app tells both restart paths that it is quitting',()=>{
+ // main.cjs needs Electron, so this reads its text.
+ const main=require('node:fs').readFileSync(require.resolve('../../build/app/main.cjs'),'utf8');
+ for(const call of [/Sources\.create\(\{[^\n]*quitting:\(\)=>quitting/,/\.forAgent\(\{[\s\S]{0,600}?quitting:\(\)=>quitting/])assert.match(main,call);
 });

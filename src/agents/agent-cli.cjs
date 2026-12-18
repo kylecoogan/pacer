@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
-const {plan,handoff,names,reasons,optionLines,clock,span}=require('./agent-advice.cjs');
+const {plan,handoff,names,reasons,optionLines,meanwhile,clock,span}=require('./agent-advice.cjs');
 const memory=require('./hook-memory.cjs');
 const {ask,answered}=require('./refresh-request.cjs');
 const {memberName}=require('../team/team-rules.cjs');
@@ -179,7 +179,7 @@ function warning(report,host,now,options={}){
  if(result.action!=='ask'&&!(result.options.length&&(result.action==='slow'||result.unusedAtReset!==null)))return null;
  const row=result.providers.find(p=>p.name===provider),best=result.options.findIndex(o=>o.suggested);
  const text=['Pacer · '+summary(row)+'.',...result.hardFacts.map(f=>f.text),
-  ...(result.options.length?['For interactive work, offer the user all of these options once, in plain words, and let them decide. Keep agreed work going meanwhile.',
+  ...(result.options.length?['For interactive work, offer the user all of these options once, in plain words, and let them decide.'+meanwhile(row),
    ...optionLines(result.options),'Suggested: '+(best+1)+', because '+result.suggestion.reason+'.',
    'An earlier choice is a starting point, not today’s answer. '+result.note]:[result.message]),
   'For unattended work, do not ask: check Pacer with --mode autonomous and decide.'].join('\n');

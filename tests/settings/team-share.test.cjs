@@ -67,6 +67,14 @@ test('the snapshot carries every provider Pacer reads, the preferences with the 
  assert.ok(Buffer.byteLength(JSON.stringify(body))<=64*1024);
 });
 
+test('a refill stays on this computer: the team snapshot has neither its time nor its amount',t=>{
+ const now=Math.floor(Date.now()/minute)*minute,data=require('../fixtures/reset-fixtures.cjs').refilledClaude(now);
+ const local=bridge({home:tempHome(t)}).full(settings(),[data],now),kept=structuredClone(local);
+ assert.ok(local.accounts[0].refill,'the local report has it');
+ const {refill,...rest}=local.accounts[0];
+ assert.deepEqual(snapshot({report:local}).data.report,{...local,accounts:[rest]});
+ assert.deepEqual(local,kept);
+});
 test('daily history follows the providers Pacer reads',t=>{
  const home=tempHome(t),now=Math.floor(Date.now()/minute)*minute,history=claudeHistory(home,now);
  assert.deepEqual(history.daily(schedule,['Codex'],now),[]);
