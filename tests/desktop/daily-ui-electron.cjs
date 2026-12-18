@@ -279,8 +279,12 @@ async function welcome(){
  checkRemoved();
  let session,answers,actions=[],saves=[],locked=false;
  const edit=async(js,selector,value)=>{await js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+'); el.value='+JSON.stringify(value)+';el.dispatchEvent(new Event("change",{bubbles:true}))})()');await pause(35)};
+ // Text fields: set the value the way typing does, so React sees the change.
+ const type=async(js,selector,value)=>{await js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,'+JSON.stringify(value)+');el.dispatchEvent(new Event("input",{bubbles:true}))})()');await pause(35)};
  const fresh={...fromApp('settings/setup.cjs').load(path.join(out,'never-written.json')),platform:'win32',theme:'dark',
-  agentInfo:{detected:['codex','claude','antigravity','copilot'],connected:[],report:{accounts:[],preferences:{}}}};
+  agentInfo:{detected:['codex','claude','antigravity','copilot'],connected:[],report:{accounts:[],preferences:{}}},
+  team:{enabled:false,server:'',member:'',hasToken:false}};
+ const memberToken='made-up-member-token-abc123';
  ipcMain.handle('pacer-setup',async(e,method,name)=>{
   actions.push([method,name]);
   if(method==='init')return session;
@@ -365,16 +369,54 @@ async function welcome(){
  assert.equal(saved.agents.whenFast,'pause');assert.equal(saved.agents.allowSwitch,false);
  assert.equal(saved.schedule.timezone,'Asia/Tokyo');assert.equal(saved.schedule.endHour,22);
  assert.deepEqual(saved.schedule.weekdayWeights,[0,1,1,1,1,1,0]);
+ assert.equal(saves.at(-1).team,undefined,'Settings saved without touching the Team page must not send team settings');
  w.destroy();
- session={...fresh,...saved,theme:'light'};answers={Codex:'signin',Claude:'paused',Gemini:'connected'};
+ // Team page: off by default, save waits for a valid address, name and token, the handoff choice is saved with the agent preferences.
+ session={...fresh,...saved};
+ ({w,js,capture,click}=await create(960,806));
+ await click('#team-page');
+ assert.equal(await js('document.getElementById("team-enabled").checked'),false);
+ assert.equal(await js('!!document.getElementById("team-server")'),false);
+ await click('#team-enabled');
+ assert.equal(await js('document.getElementById("save").disabled'),true);
+ assert.match(await js('document.getElementById("notice").innerText'),/https address/);
+ await type(js,'#team-server','http://example.com');
+ assert.equal(await js('document.getElementById("save").disabled'),true);
+ await type(js,'#team-server','http://127.0.0.1:8787');
+ await type(js,'#team-member','alice');
+ assert.match(await js('document.getElementById("notice").innerText'),/member token/);
+ await type(js,'#team-token',memberToken);
+ assert.equal(await js('document.getElementById("team-token").type'),'password');
+ await edit(js,'#team-handoff','proceed');
+ assert.equal(await js('document.getElementById("save").disabled'),false);
+ await capture('team');
+ await click('#save');
+ assert.equal(saves.length,3);
+ assert.deepEqual(saves.at(-1).team,{enabled:true,server:'http://127.0.0.1:8787',member:'alice',token:memberToken});
+ assert.equal(fromApp('settings/setup.cjs').validate(saves.at(-1)).agents.handoff,'proceed');
+ w.destroy();
+ // Reopened with a saved token: the token is never shown back, and an unchanged save sends no team settings.
+ session={...fresh,...saved,team:{enabled:true,server:'http://127.0.0.1:8787',member:'alice',hasToken:true}};
+ {const ui=await create(950,828);
+  await ui.click('#team-page');
+  assert.equal(await ui.js('document.getElementById("team-token").value'),'');
+  assert.match(await ui.js('document.getElementById("team-token").placeholder'),/Saved/);
+  assert.equal(await ui.js('document.documentElement.innerHTML.includes('+JSON.stringify(memberToken)+')'),false);
+  assert.equal(await ui.js('document.getElementById("save").disabled'),false);
+  await ui.click('#save');
+  assert.equal(saves.length,4);assert.equal(saves.at(-1).team,undefined);
+  ui.w.destroy();}
+ saves.splice(2);
+ session={...fresh,...saved,theme:'light',team:{enabled:true,server:'https://pacer-team.example.com',member:'alice',hasToken:true}};answers={Codex:'signin',Claude:'paused',Gemini:'connected'};
  for(const [width,height] of [[950,828],[820,650],[620,520],[520,620]]){
   const ui=await create(width,height);
   assert.equal(await ui.js('document.getElementById("Gemini").checked'),false);
   assert.equal(await ui.js('document.getElementById("zone").value'),'Asia/Tokyo');
   await ui.capture('settings-'+width);
-  for(const page of ['usage','shortcuts','agents']){
+  for(const page of ['usage','shortcuts','agents','team']){
    if(page==='shortcuts')await ui.click('#shortcuts-page');
    if(page==='agents')await ui.click('#agents-page');
+   if(page==='team'){await ui.click('#team-page');await ui.capture('team-'+width)}
    const fit=await ui.js(`({overflow:document.documentElement.scrollWidth-innerWidth,footer:Math.round(document.querySelector('footer').getBoundingClientRect().bottom-innerHeight),
      clips:[...document.querySelectorAll('button,label,.provider-row,.day-row,main,footer,section')].filter(el=>el.scrollWidth>el.clientWidth+3).map(el=>el.className||el.id)})`);
    console.log(page,width,fit);assert.ok(fit.overflow<=0);assert.ok(fit.footer<=1);assert.deepEqual(fit.clips,[]);
@@ -609,7 +651,8 @@ async function access(){
  const {w,wc,js,capture,until,click,key}=makeWindow('setup-preload.cjs',940,680);
  const defaults={...fromApp('settings/setup.cjs').load(path.join(out,'absent')),completed:true};
  ipcMain.handle('pacer-setup',(_,name)=>name==='init'?{...defaults,theme:'dark',page:'shortcuts',platform:'win32',
-  providers:['Codex','Claude'],shortcuts:{peek:'Control+Alt+P',toggle:'F9'},agentInfo:{detected:[]}}:'connected');
+  providers:['Codex','Claude'],shortcuts:{peek:'Control+Alt+P',toggle:'F9'},agentInfo:{detected:[]},
+  team:{enabled:false,server:'',member:'',hasToken:false}}:'connected');
  await w.loadFile(path.join(root,'setup.html'));
  await until('!!document.querySelector("#try-keys")','Keyboard settings unavailable');
  await js('document.fonts.ready.then(()=>true)');
@@ -656,6 +699,8 @@ async function access(){
  await pause(160);await inspect('agents 125% text');
  await click('#shortcuts-page');await inspect('keys 125% text');
  await click('#usage-page');await inspect('usage 125% text');
+ await click('#team-page');await inspect('team off 125% text');
+ await click('#team-enabled');await inspect('team 125% text');
  wc.debugger.detach();w.destroy();ipcMain.removeHandler('pacer-setup');
  const dash=makeWindow('preload.cjs',1280,720);
  const ready=new Promise(resolve=>ipcMain.once('strip-ready',resolve));

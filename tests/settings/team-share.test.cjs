@@ -57,7 +57,9 @@ test('the snapshot carries every provider Pacer reads, the preferences with the 
  assert.ok(whole.length>=5);
  // Usage rises half a point an hour, so a whole waking day's use is half its length in hours.
  for(const d of whole)assert.ok(Math.abs(d.used-(Date.parse(d.end)-Date.parse(d.start))/hour*.5)<.01,JSON.stringify(d));
- assert.ok(whole.every(d=>Number.isFinite(d.budget)&&d.budget>0));
+ // A week that resets while the member sleeps starts with a stretch that has no allowance (budget 0) but may have use.
+ assert.ok(whole.every(d=>Number.isFinite(d.budget)&&d.budget>=0));
+ assert.ok(whole.filter(d=>d.budget>0).length>=5);
  assert.ok(Buffer.byteLength(JSON.stringify(body))<=64*1024);
 });
 

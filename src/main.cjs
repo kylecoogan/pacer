@@ -59,7 +59,10 @@ const duetReader=require('./providers/duet-reader.cjs').create({
  enabled:()=>process.platform==='win32'&&settings.providers.includes('Claude'),
  changed:()=>{if(!quitting){send();phoneShare.notify()}}
 });
-const agentBridge=require('./agents/agent-bridge.cjs').create({node:isMac?process.execPath:path.join(installation,'collectors','runtime','node.exe')});
+const agentCommand={node:isMac?process.execPath:path.join(installation,'collectors','runtime','node.exe'),cli:path.join(root,'agents','agent-cli.cjs')};
+const agentBridge=require('./agents/agent-bridge.cjs').create(agentCommand);
+// Team mode: off by default. When on, the snapshot goes to the team server after readings, at most once a minute.
+const teamShare=require('./team/team-share.cjs').sharer({log:message=>console.warn('Pacer team mode: '+message)});
 let agentReportError=false,keyNotice=null,keyConflict='';
 const hotkeys=require('./settings/shortcuts.cjs').controller({
  os:globalShortcut,watch:require('./settings/shortcut-native.cjs').watch,mac:isMac,
@@ -114,6 +117,8 @@ async function setupCheck(name,connect){
 }
 async function applySettings(value,options){
  let saved,undo;
+ // Team settings are saved first, on their own: a refused address or token leaves everything else unsaved.
+ if(options?.team)await teamShare.apply(options.team,agentCommand);
  try{undo=hotkeys.set(value.shortcuts)}catch(error){error.code??='shortcut';throw error}
  try{saved=agentBridge.apply(settings,value,s=>Setup.save(settingsFile,s),options)}
  catch(error){undo();throw error}
@@ -196,6 +201,9 @@ function publish(name,pair){
  const index=Setup.names.indexOf(name);
  last[index]=pair.model;dashboardData[index]=pair.dashboard;
  if(settings.agents.enabled)agentReportError=!agentBridge.update(settings,dashboardData);
+ // Runs in the background and never throws. With team mode off it returns at once without any network call.
+ const store=readingStore;
+ teamShare.reading(at=>({settings,dashboard:dashboardData,history:store.history?.daily(settings.schedule,at)??[]}));
  localReadAt=new Date().toISOString();
  send();phoneShare.notify();
 }
@@ -325,7 +333,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
  app.on('second-instance',(_event,args)=>handleInstance(args));
  app.on('window-all-closed',()=>{});app.whenReady().then(async()=>{if(process.argv.includes('--quit-strip')){quitting=true;app.quit();return;}hotkeys.suspend();
   try{hotkeys.restore(settings.shortcuts)}catch{keyNotice='Your saved shortcuts aren’t valid. Choose different shortcuts in Settings.'}
-  setupWindow=require('./setup-window.cjs')({dashboard:()=>fullScreen?.active?fullScreen.window:null,hotkeys,resumeKeys:()=>{if(!quitting&&win)hotkeys.resume()},getSettings:()=>({...settings,agentInfo:agentBridge.info(settings,dashboardData),theme:prefs.fullscreen.theme}),apply:applySettings,check:setupCheck});if(!settings.completed){if(!await setupWindow.open()){app.quit();return;}prefs.fullscreen={...prefs.fullscreen,active:true};}ensureSources();if(!isMac&&process.argv.includes('--install-shortcut'))try{installShortcut();}catch(e){fs.writeFileSync(path.join(data,'shortcut-error.txt'),e.message);}
+  setupWindow=require('./setup-window.cjs')({dashboard:()=>fullScreen?.active?fullScreen.window:null,hotkeys,resumeKeys:()=>{if(!quitting&&win)hotkeys.resume()},getSettings:()=>({...settings,agentInfo:agentBridge.info(settings,dashboardData),team:teamShare.view(),theme:prefs.fullscreen.theme}),apply:applySettings,check:setupCheck});if(!settings.completed){if(!await setupWindow.open()){app.quit();return;}prefs.fullscreen={...prefs.fullscreen,active:true};}ensureSources();if(!isMac&&process.argv.includes('--install-shortcut'))try{installShortcut();}catch(e){fs.writeFileSync(path.join(data,'shortcut-error.txt'),e.message);}
   const trusted=e=>fullScreen?.isTrusted(e)||([win?.webContents,detailWin?.webContents].includes(e.sender)&&e.senderFrame?.url===pathToFileURL(path.join(root,'index.html')).href);
   ipcMain.on('strip-ready',e=>{if(trusted(e)){send();poll();}});ipcMain.on('strip-action',(e,action)=>{if(!trusted(e))return;actionTrace.push(action);if(actionTrace.length>12)actionTrace.shift();if(action==='settings'||action==='agent-settings')setupWindow.open(fullScreen.active?fullScreen.window:win,action==='agent-settings'?'agents':'usage');else if(action==='phone')openPhone();else if(action==='fullscreen')fullScreen.enter().catch(()=>{});else if(action==='exit-fullscreen')fullScreen.exit();else if(action==='fullscreen-display-menu')fullScreen.displayMenu();else if(action==='fullscreen-theme'&&fullScreen.isTrusted(e))fullScreen.toggleTheme();else if(action==='pin')top(!prefs.alwaysOnTop);else if(action==='orientation')setOrientation(prefs.orientation==='vertical'?'horizontal':'vertical');else if(action==='menu')menu();else if(action==='hide'){collapseDashboard(true);win.hide();}else if(action==='expand-dashboard')expandDashboard(true);else if(action==='collapse-dashboard')collapseDashboard(true);else if(action==='keep-dashboard-open'){hover.manual=!hover.manual;send();}else if(action==='dashboard-keyboard'&&expanded){hover.manual=true;send();}else if(action==='hover-enter'){nativeHoverInside=true;tickHover();}else if(action==='hover-leave')tickHover();else if(action==='editing-start')hover.hold('editing',true,Date.now());else if(action==='editing-end')hover.hold('editing',false,Date.now());else if(action==='gesture-start')hover.hold('gesture',true,Date.now());else if(action==='gesture-end')hover.hold('gesture',false,Date.now());else if(action==='check-all')refreshAll.run();else if(action.startsWith('check-')){const provider=Setup.names.find(n=>action==='check-'+n.toLowerCase());if(provider)checkSource(provider);}else if(action==='refresh-local')poll();else if(action==='open-codex'||action==='open-claude')shell.openExternal('http://127.0.0.1:'+(action==='open-codex'?4317:4318));});
   fullScreen=Fullscreen({BrowserWindow,Menu,screen,root,path,fs,data,prefs,iconPath,identity:I,compact:()=>win,collapse:collapseDashboard,persist,send,poll,retrieveCompact:retrieve,quitting:()=>quitting});

@@ -48,7 +48,8 @@ module.exports=function createSetup({getSettings,apply,check,hotkeys,resumeKeys,
    saving=true;
    const owner=win,finish=resolve;
    try{
-    await apply(Setup.validate(value));
+    // Team settings (with a newly typed token) are saved apart from setup.json, so they pass separately.
+    await apply(Setup.validate(value),value?.team&&typeof value.team==='object'?{team:value.team}:undefined);
     if(embedded)release();
     else{finish(true);if(!owner.isDestroyed())owner.close()}
     return {saved:true};
