@@ -162,7 +162,7 @@ function decide(report,options={},now=Date.now()){
   problem:typeof options.problem==='string'?options.problem:readable?'report-old':report?'report-unreadable':'report-missing'};
  const finish=(action,message,count=0,reason=chosen?.reasons[0]??null)=>({...result,action,message,workers:count,reason,
   old:chosen?.old??false,lastKnown:chosen?.lastKnown??null,
-  problem:chosen?.old?chosen.lastAttempt?.reason??(chosen.state==='unknown'?chosen.reasons[0]:'reading-old'):null});
+  problem:chosen?.reasons?.[0]==='sign-in'?'sign-in':chosen?.old?chosen.lastAttempt?.reason??(chosen.state==='unknown'?chosen.reasons[0]:'reading-old'):null});
  if(!usable){
   // Show old numbers only for a provider this task may use.
   const row=readable&&report.accounts.find(a=>requested?a.name===requested&&eligible(a.name):eligible(a.name));

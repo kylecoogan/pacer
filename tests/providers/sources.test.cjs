@@ -26,3 +26,11 @@ test('recovery probes back off and exhaust their budget instead of looping or du
 test('reachable paused or error collectors are observed as present and never auto-launched',async()=>{
  let time=0;const {manager,launched}=fixture({now:()=>time});for(let i=0;i<100;i++){time+=15000;manager.observe('Codex',true);manager.observe('Claude',true);await manager.recover();}assert.equal(launched.length,0);assert.ok(manager.recoveryState().every(h=>h.missingReads===0));
 });
+test('setting the clock back does not hold back the next start',async()=>{
+ const launched=[];let time=10*3600000;
+ const m=S.create({config:{Codex:'C:\\pacers\\CodexPace.exe'},reachable:async()=>false,running:async()=>false,exists:()=>true,launch:async f=>{launched.push(f)},now:()=>time});
+ m.observe('Codex',false);m.observe('Codex',false);
+ await m.recover(['Codex']);await m.recover(['Codex']);assert.equal(launched.length,1);
+ time-=2*3600000;
+ await m.recover(['Codex']);await m.recover(['Codex']);assert.equal(launched.length,2);
+});

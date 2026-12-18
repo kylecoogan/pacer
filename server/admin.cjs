@@ -407,4 +407,5 @@ async function main(argv = process.argv.slice(2), env = process.env) {
 
 if (require.main === module) main().then(code => { process.exitCode = code; });
 
-module.exports = { main };
+// deploy-wizard-calls.cjs uses everything here but `main`.
+module.exports = { main, services, checkName, Stop, EXIT };

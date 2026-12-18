@@ -91,11 +91,13 @@ A low five-hour or Fable limit is a note, not a stop. Three things are fixed: a 
 
 ### When a reading is old or missing
 
-1. A successful reading counts for 15 minutes or until its window resets, even if a later check fails. Each limit keeps its own time.
-2. Pacer tries a failed check again 1, 2, 4 and 9 minutes later, then every 5 minutes. It also reads again when the computer wakes.
+1. A successful reading counts for 15 minutes or until its window resets, even if a later check fails. Each limit keeps its own time. An expired sign-in ends it at once, until a newer successful reading.
+2. Pacer tries a failed check again 1, 2, 4 and 9 minutes later, then every 5 minutes. It also reads again when the computer wakes. On Windows it starts a stopped collector again at most three times, also when agents keep asking, until the collector answers.
 3. If `pacer plan` finds no current reading, it asks the running app for one and waits up to 20 seconds. Add `--no-wait` to skip this. The automatic warnings never wait. The command never starts the app.
-4. If no new reading comes, the answer is `verify`, `handoff` is `false` and `old` is `true`. `lastKnown` holds the last numbers with their age, and `problem` says why, for example `no-answer`, `cached-screen` or `report-old`. Old numbers never allow new work, and a limit at 0% still blocks until it resets.
+4. If no new reading comes, the answer is `verify`, `handoff` is `false` and `old` is `true`. `lastKnown` holds the last numbers with their age, and `problem` says why, for example `no-answer`, `cached-screen` or `report-old`. Old numbers never allow new work, and a limit at 0% still blocks until it resets, also after you switch accounts.
 5. An agent asks you for something only when the reason is `sign-in`: sign in again in that provider's own tool.
+6. After you switch accounts, a five-hour or Fable limit that the new account's screen leaves out is unknown, not the old account's value. Pacer notices the switch by a different weekly reset or a sign-in failure in between. It cannot notice a switch between two accounts with the same weekly reset and no sign-in failure, so for up to 15 minutes it can then show the old account's value for a limit that the screen leaves out.
+7. After you change the schedule, agents get `budget-unknown` until the next reading.
 
 To find out later why a reading was missing, open `reading-attempts.local.json` in Pacer's data folder. It lists the last 60 changes in each provider's checks. After you update Pacer, save **Local agents** once so that the installed command and instructions are updated too.
 

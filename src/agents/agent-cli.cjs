@@ -138,23 +138,24 @@ const renewable=['no-report','no-current-reading','week-unknown','reset-pending'
 // The answer, after asking the running app for a new reading when the numbers are old or missing. The app may be
 // closed: without a sign of it in 2 seconds, the old answer stands.
 async function current(file,decide,providers){
- const dir=path.dirname(file),started=Date.now(),look=()=>{const {report,problem}=load(file);return decide(report,problem)};
+ // performance.now() keeps the waits right when the clock is changed.
+ const dir=path.dirname(file),started=performance.now(),look=()=>{const {report,problem}=load(file);return decide(report,problem)};
  let found=look();
  if(!renewable.includes(found.answer.reason))return found;
- const at=ask({dir,providers:providers(found.answer),now:started});
+ const at=ask({dir,providers:providers(found.answer),now:Date.now()});
  const finish=outcome=>{
-  found.answer.refresh={outcome,waitedSeconds:Math.round((Date.now()-started)/1000)};
+  found.answer.refresh={outcome,waitedSeconds:Math.round((performance.now()-started)/1000)};
   return found;
  };
  if(at===null)return finish('not-allowed');
  while(true){
   await new Promise(r=>setTimeout(r,200));
-  const state=answered(dir,at);
+  const state=answered(dir,at,Date.now());
   found=look();
   if(!renewable.includes(found.answer.reason))return finish('updated');
   if(state==='done')return finish('no-new-reading');
-  if(!state&&Date.now()-started>ackWait)return finish('app-not-answering');
-  if(Date.now()-started>maxWait)return finish('timed-out');
+  if(!state&&performance.now()-started>ackWait)return finish('app-not-answering');
+  if(performance.now()-started>maxWait)return finish('timed-out');
  }
 }
 const pct=n=>n==null?'unknown':n+'%';

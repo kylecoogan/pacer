@@ -272,17 +272,19 @@ function createRecovery(store){
   }
  });
 }
-// An agent is waiting. If the collector has stopped for good, start it again, as Settings does. The source manager
-// makes sure that a running collector is never started twice.
-async function renewForAgent(name){
+function renewForAgent(name){
  if(!settings.providers.includes(name)||checks.busy(name))return;
- await recovery.renew(name);
- const state=readingStore.view(name).model.collection.state;
- if(isMac||name==='Gemini'||state!=='offline')return;
- await sourceManager.retry(name);
- const {port}=Sources.SOURCES.find(s=>s.name===name);
- for(let tries=0;tries<10&&!quitting&&!await L.read(port);tries++)await new Promise(r=>setTimeout(r,500));
- await recovery.renew(name);
+ const port=Sources.SOURCES.find(s=>s.name===name)?.port;
+ return require('./providers/reading-recovery.cjs').forAgent({
+  renew:n=>recovery.renew(n),
+  offline:n=>!isMac&&n!=='Gemini'&&readingStore.view(n).model.collection.state==='offline',
+  async relaunch(n){
+   const found=await sourceManager.recover([n]);
+   if(found.length)saveSourceState();
+   return found;
+  },
+  answers:async()=>quitting||!!await L.read(port)
+ })(name);
 }
 function checkSource(name){
  if(quitting||!settings.providers.includes(name))return;

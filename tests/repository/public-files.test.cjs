@@ -10,7 +10,8 @@ test('public sources accept an example, refuse private state and never echo a se
   assert.deepEqual(inspect('src/main.cjs', Buffer.from('const host = "pc.example.ts.net"')), []);
   const workflow = '.github/workflows/windows.yml';
   assert.deepEqual(inspect(workflow, fs.readFileSync(path.resolve(__dirname, '../..', workflow))), []);
-  for (const file of ['server/sync-core.cjs', 'server/worker.js', 'server/wrangler.json', 'server/README.md']) {
+  for (const file of ['server/sync-core.cjs', 'server/worker.js', 'server/wrangler.json', 'server/README.md',
+    'server/deploy-wizard.sh']) {
     assert.deepEqual(inspect(file, Buffer.from('{}')), [], 'The sync server folder holds ordinary source: ' + file);
   }
   const personal = ['tail', 'abcdef', '.ts.net'].join('');
@@ -24,6 +25,8 @@ test('public sources accept an example, refuse private state and never echo a se
     ['assets/fake.png', 'MZ'], ['docs/notebook.md', 'a' + String.fromCharCode(0) + 'b'],
     ['servers/worker.js', 'export default {}'], ['server/.dev.vars', 'PACER_ADMIN_TOKEN=x'],
     ['server/.env', 'PACER_ADMIN_TOKEN=x'], ['server/wrangler.toml', 'name = "x"'], ['server/worker.js', secret],
+    ['server/other.sh', 'echo'], ['tools/deploy-wizard.sh', 'echo'], ['server/more/deploy-wizard.sh', 'echo'],
+    ['server/deploy-wizard.sh', secret],
   ]) {
     const errors = inspect(file, Buffer.from(text));
     assert.ok(errors.length, 'expected a refusal for ' + file);
