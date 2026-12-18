@@ -72,6 +72,28 @@ class History{
   const c=Series.cycle(name,latest,{timezone:'America/Los_Angeles',startHour:8,endHour:24});
   return {limitId:latest.limitId,slot:latest.slot,startAt:latest.startAt,resetAt:latest.resetAt,numeric:false,weeklyCycle:c,weeklyAllowances:this.allowances?.forCycle(name,c)||[],weeklyAllowanceError:this.allowances?.error,weeklySamples:Series.rows(name,records,c),weeklyHistory:{retention:'Genuine source observations retained locally for up to eight weeks.',error:this.error||this.sourceError,origin:'Saved quota history; current budget unconfirmed'}};
  }
+ // The waking days that end in the last `days` days, per provider, with each day's budget and the weekly
+ // percentage used in it, as the dashboard's daily chart computes them. Covers every weekly cycle those days
+ // touch, so the previous week's days are included. Days still to come are left out.
+ daily(schedule,now=Date.now(),days=8){
+  const since=now-days*86400000,round=n=>Number.isFinite(n)?Number(n.toFixed(4)):null,out=[];
+  for(const name of ['Codex','Claude','Gemini']){
+   const rows=[...this.records.values()].filter(r=>r.provider===name&&Series.time(r.observedAt)<=now),latest=new Map();
+   for(const r of rows){const key=Series.cycleKey(r),seen=latest.get(key);if(!seen||Series.time(r.observedAt)>Series.time(seen.observedAt))latest.set(key,r);}
+   for(const last of latest.values()){
+    if(Series.time(last.resetAt)<=since)continue;
+    const cycle=Series.cycle(name,last,schedule);
+    if(!cycle)continue;
+    const window={...last,numeric:true,weeklyCycle:cycle,weeklySamples:Series.rows(name,rows,cycle),weeklyAllowances:this.allowances?.forCycle(name,cycle)||[]};
+    for(const d of Series.allowanceDays(Series.view({name,windows:[window]},now),now).days){
+     if(d.end<=since||d.start>now)continue;
+     out.push({provider:name,day:d.day,start:new Date(d.start).toISOString(),end:new Date(d.end).toISOString(),weekResetAt:last.resetAt,
+      budget:round(d.allowance),used:round(d.actual.used),status:d.actual.status});
+    }
+   }
+  }
+  return out.sort((a,b)=>a.provider.localeCompare(b.provider)||Date.parse(a.start)-Date.parse(b.start));
+ }
  enrich(name,raw,dashboard,snapshot=name==='Claude'?this.claudeSnapshot():null){
   const incoming=Array.isArray(raw?.observations)?raw.observations:[];
   const archive=snapshot?.rows??[],allocationArchive=snapshot?.allocations??[];

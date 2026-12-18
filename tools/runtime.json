@@ -79,6 +79,7 @@
     "strip/usage-guide.js",
     "team/sync-client.cjs",
     "team/team-cache.cjs",
+    "team/team-share.cjs",
     "team/team.cjs",
     "team/token-store.cjs",
     "ui/orbit-model.cjs",

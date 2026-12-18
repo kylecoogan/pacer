@@ -13,6 +13,7 @@
 // const t = team({ home });             // home defaults to the user's profile folder
 // t.readSettings() / t.saveSettings({ enabled, server, member })
 // t.token.save(token) / t.token.read() / t.token.clear()   // throws code 'unsupported' off Windows
+// await t.token.saveAsync(token) / await t.token.readAsync() // the same without blocking (the desktop app)
 // t.cache.read(server) / t.cache.write({ server, fetchedAt, serverTime, members })
 // t.connect()                           // a sync client for the saved settings and token; throws code 'not_configured'
 // buildSnapshot({ report, history })    // the body to send with client.sendSnapshot(member, snapshot)
