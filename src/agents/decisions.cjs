@@ -1,0 +1,189 @@
+'use strict';
+// The user's own usage decisions, kept on this computer only (#17). Agents save them with `pacer decision save` and
+// every `pacer plan` shows the ones that apply. Each decision is its own file in ~/.pacer/decisions, so two agents
+// saving at once cannot overwrite each other, and a damaged file costs one decision and never the usage numbers.
+//
+// A decision is a record of what the user said. It never changes handoff, an action, a worker count or the need for
+// the user's yes. Its text was written by an agent, so it is untrusted: short, one line, no control characters,
+// and always shown as a quotation. The command cannot check who said something; the installed instructions say that
+// only the user's own words count.
+//
+// const store = decisions(dir);              // dir: the .pacer folder
+// store.list({ report, now })                // { decisions: newest first, each with `active`; damaged: file names }
+// store.save(input, { report, now })         // input: text, agent, provider, model, limit, project, option, ends
+// store.change(id, input, { report, now })   // only the fields given
+// store.remove(id)
+// input.ends: 'reset' (the default), 'never', a date or a time. report: the agent report, for the resets and the
+// situation at the time, or null.
+const fs=require('node:fs'),path=require('node:path'),{randomBytes,randomUUID}=require('node:crypto');
+const {plan,names}=require('./agent-advice.cjs');
+const hour=3600000,day=24*hour;
+const maxText=200,maxFiles=200,maxBytes=8192,keepEnded=30*day;
+// The choices `pacer plan` can offer (agent-advice.cjs). A decision can name the one the user picked.
+const optionIds=['more','keep','slow','essential','lighter','other','wait','prepare','save'];
+// How long each limit's window is. With no reading, a decision never outlasts one window.
+const windows={week:7*day,'five-hour':5*hour,today:day,fable:7*day};
+const limits=['week','five-hour','today'];
+const fail=message=>{throw Object.assign(Error(message),{userMessage:message})};
+const time=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000;
+// One line of plain text. Control, invisible and direction-changing characters could hide or fake something.
+function clean(value){
+ return typeof value==='string'?value.normalize('NFC').replace(/\s/gu,' ').replace(/\p{C}/gu,'').replace(/ +/g,' ').replace(/["“”„«»]/g,"'").trim():'';
+}
+function text(value){
+ const result=clean(value);
+ if(!result)fail('Say what the user decided, in plain words.');
+ if([...result].length>maxText)fail('Keep the decision to '+maxText+' characters. Say only what the user decided.');
+ return result;
+}
+function agent(value){
+ const result=clean(value);
+ if(!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,29}$/u.test(result))fail('Say which agent saves this, for example --agent claude.');
+ return result;
+}
+const choose=(value,allowed,message)=>value==null?null:allowed.includes(value)?value:fail(message);
+// The project a folder belongs to: its repository, also from a subfolder or a git worktree, or else the folder.
+function projectOf(folder){
+ let dir=path.resolve(folder);
+ try{dir=fs.realpathSync.native(dir)}catch{}
+ for(let at=dir;;at=path.dirname(at)){
+  const git=path.join(at,'.git');
+  try{
+   if(fs.statSync(git).isDirectory())return at;
+   const main=/^gitdir: (.+?)[\\/]\.git[\\/]worktrees[\\/]/.exec(fs.readFileSync(git,'utf8').slice(0,4096));
+   return main?path.resolve(at,main[1]):at;
+  }catch{}
+  if(at===path.dirname(at))return dir;
+ }
+}
+const folded=p=>process.platform==='win32'?p.toLowerCase():p;
+function inProject(project,folder){
+ const relative=path.relative(folded(project),folded(projectOf(folder)));
+ return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
+}
+// When the limit a decision covers next resets, by the latest reading, or null. Without a provider: the earliest.
+function nextReset(d,report,now){
+ const read=row=>d.model==='fable'?row.fable?.resetAt:d.limit==='five-hour'?row.session?.resetAt:
+  d.limit==='today'?row.dayEnds??row.last?.dayEnds:row.resetAt??row.last?.resetAt;
+ const rows=Array.isArray(report?.accounts)?report.accounts.filter(a=>a&&(!d.provider||a.name===d.provider)):[];
+ const found=rows.map(read).filter(t=>time(t)&&t>now&&t<=now+8*day);
+ return found.length?Math.min(...found):null;
+}
+const windowOf=d=>windows[d.model==='fable'?'fable':d.limit??'week'];
+function ended(d,report,now){
+ if(d.ends==='never')return false;
+ if(d.endsAt!==null&&now>=d.endsAt)return true;
+ if(d.ends==='date')return false;
+ const next=nextReset(d,report,now);
+ // The limit was reset early, for example with a banked reset: its next reset has moved on. Readings drift a little.
+ if(d.endsAt!==null)return d.provider!==null&&next!==null&&next>d.endsAt+hour;
+ // Saved without a reading: it ends with the window it was saved in, as soon as a reading shows which one that was.
+ return now>=d.changedAt+windowOf(d)||next!==null&&next-windowOf(d)>d.changedAt;
+}
+function ending(value,d,report,now){
+ const ends=value??'reset';
+ if(ends==='never')return {ends,endsAt:null};
+ if(ends==='reset')return {ends,endsAt:nextReset(d,report,now)};
+ const date=/^(\d{4})-(\d{2})-(\d{2})$/.exec(ends);
+ // A day ends at midnight where the user is.
+ const at=date?new Date(+date[1],date[2]-1,+date[3]+1).getTime():/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(ends)?Date.parse(ends):NaN;
+ if(!time(at)||date&&new Date(+date[1],date[2]-1,+date[3]).getDate()!==+date[3])fail('Use --ends reset, --ends never, or a date such as 2027-05-07.');
+ if(at<=now)fail('That end has already passed.');
+ return {ends:'date',endsAt:at};
+}
+// What the numbers were when the user decided, so a later check can say what has changed since.
+function situation(row){
+ return row&&!row.old&&row.weekLeft!==null?{ahead:row.aheadBy,left:row.weekLeft,reset:Date.parse(row.resetAt),
+  state:[['ready','fast'].includes(row.state)?'open':row.state,...row.reasons.filter(r=>r==='low-five-hour'||r==='low-fable')].join(' ')}:null;
+}
+function situations(d,report,now){
+ const rows=plan(report,{provider:d.provider??undefined,model:d.model??undefined},now).providers;
+ return Object.fromEntries(rows.filter(r=>!d.provider||r.name===d.provider).map(r=>[r.name,situation(r)]).filter(e=>e[1]));
+}
+const good=s=>s&&typeof s==='object'&&['ahead','left','reset'].every(k=>s[k]===null||Number.isFinite(s[k]))&&typeof s.state==='string'&&s.state.length<80;
+function scope(input){
+ const provider=choose(input.provider,names,'Choose Codex, Claude or Gemini.'),model=choose(input.model,['fable'],'The only model with its own limit is fable.');
+ const limit=choose(input.limit,limits,'Choose --limit week, five-hour or today.');
+ if(model&&provider&&provider!=='Claude')fail('Fable uses Claude.');
+ if(model&&limit)fail('Fable has its own limit. Use --model fable or --limit, not both.');
+ return {provider:model?'Claude':provider,model,limit};
+}
+function check(v,id){
+ if(v?.version!==1||v.id!==id||!['reset','never','date'].includes(v.ends)||!time(v.savedAt)||!time(v.changedAt)||
+  !(v.endsAt===null||time(v.endsAt))||v.ends==='date'&&v.endsAt===null||
+  !(v.project===null||typeof v.project==='string'&&path.isAbsolute(v.project)&&v.project.length<1024&&v.project===v.project.replace(/\p{C}/gu,'')))throw Error('damaged');
+ const seen=v.seen&&typeof v.seen==='object'?Object.fromEntries(names.filter(n=>good(v.seen[n])).map(n=>[n,v.seen[n]])):{};
+ return {version:1,id,text:text(v.text),agent:agent(v.agent),...scope(v),project:v.project,option:choose(v.option,optionIds,'damaged'),
+  savedAt:v.savedAt,changedAt:v.changedAt,ends:v.ends,endsAt:v.endsAt,seen};
+}
+const busy=error=>['EPERM','EACCES','EBUSY'].includes(error.code);
+const pause=()=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+// Windows refuses some reads and replacements while another agent has the file open. That takes a moment.
+function patient(work){
+ for(let tries=20;;pause())try{return work()}catch(error){if(--tries<1||!busy(error))throw error}
+}
+function decisions(dir){
+ const folder=path.join(dir,'decisions'),fileOf=id=>path.join(folder,id+'.json');
+ function files(){
+  try{
+   if(!fs.lstatSync(folder).isDirectory())throw Error('The decisions folder is not a folder.');
+   return fs.readdirSync(folder).filter(f=>f.endsWith('.json'));
+  }catch(error){if(error.code==='ENOENT')return [];throw error}
+ }
+ function read(name){
+  const file=path.join(folder,name),stat=fs.lstatSync(file),id=name.slice(0,-5);
+  if(!stat.isFile()||stat.size>maxBytes||!/^[0-9a-f]{8}$/.test(id))throw Error('damaged');
+  return check(JSON.parse(patient(()=>fs.readFileSync(file,'utf8'))),id);
+ }
+ // Never throws: the usage numbers must come through whatever is in the folder.
+ function list({report=null,now=Date.now()}={}){
+  const found=[],damaged=[];
+  let all=[];
+  try{all=files()}catch{damaged.push('decisions')}
+  for(const name of all)try{found.push(read(name))}catch(error){if(error.code!=='ENOENT')damaged.push(clean(name).slice(0,80))}
+  found.sort((a,b)=>b.changedAt-a.changedAt||(a.id<b.id?-1:1));
+  return {decisions:found.map(d=>({...d,active:!ended(d,report,now)})),damaged};
+ }
+ function write(d){
+  fs.mkdirSync(folder,{recursive:true,mode:0o700});files();
+  const tmp=path.join(folder,d.id+'.'+randomUUID()+'.tmp');
+  try{
+   fs.writeFileSync(tmp,JSON.stringify(d,null,1)+'\n',{flag:'wx',mode:0o600});
+   patient(()=>fs.renameSync(tmp,fileOf(d.id)));
+  }finally{try{fs.unlinkSync(tmp)}catch{}}
+  return d;
+ }
+ function build(old,input,{report=null,now=Date.now()}){
+  const pick=key=>input[key]===undefined?old?.[key]??null:input[key];
+  // Naming a provider, model or limit replaces all three, so a change cannot leave half of the earlier scope.
+  const rescoped=['provider','model','limit'].some(k=>input[k]!==undefined);
+  const covers=scope(rescoped||!old?input:old),project=pick('project');
+  const d={version:1,id:old?.id??randomBytes(4).toString('hex'),text:text(pick('text')),agent:agent(pick('agent')),...covers,
+   project:project&&projectOf(project),option:choose(pick('option'),optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
+   savedAt:old?.savedAt??now,changedAt:now};
+  const end=input.ends===undefined&&old&&!(rescoped&&old.ends==='reset')?{ends:old.ends,endsAt:old.endsAt}:ending(input.ends,d,report,now);
+  return {...d,...end,seen:situations(d,report,now)};
+ }
+ function known(id){
+  if(!/^[0-9a-f]{8}$/.test(id??''))fail('Give the decision’s id. Run pacer decision list to see it.');
+  return id;
+ }
+ function get(id){
+  known(id);
+  try{return read(id+'.json')}catch(error){fail(error.code==='ENOENT'?'There is no saved decision '+id+'.':'The saved decision '+id+' is damaged. Remove it and save it again.')}
+ }
+ function save(input,at={}){
+  const now=at.now??Date.now(),d=build(null,input,{...at,now});
+  // Decisions that ended a month ago go, so the folder stays small.
+  for(const old of list({report:at.report,now}).decisions)
+   if(!old.active&&now-(old.endsAt??old.changedAt+windowOf(old))>keepEnded)try{fs.unlinkSync(fileOf(old.id))}catch{}
+  if(files().length>=maxFiles)fail('There are already '+maxFiles+' saved decisions. Ask the user which to remove.');
+  return write(d);
+ }
+ return {save,list,change:(id,input,at={})=>write(build(get(id),input,at)),
+  remove(id){
+   known(id);
+   try{patient(()=>fs.unlinkSync(fileOf(id)))}catch(error){if(error.code==='ENOENT')fail('There is no saved decision '+id+'.');throw error}
+  }};
+}
+module.exports={decisions,inProject,situation,optionIds,limits,maxText};

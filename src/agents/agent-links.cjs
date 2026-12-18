@@ -31,7 +31,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
  // On Windows the command runs from a copy in .pacer/cli that keeps the app's src/ layout, so agents/ and
  // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
  // removes those copies while they are still Pacer's own.
- const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs','agents/hook-memory.cjs','agents/refresh-request.cjs',
+ const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs','agents/decision-command.cjs','agents/decisions.cjs','agents/hook-memory.cjs','agents/refresh-request.cjs',
   'team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
  const legacyFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
  const cliFile=name=>path.join(root,'cli',...name.split('/'));

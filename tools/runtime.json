@@ -7,6 +7,8 @@
     "agents/agent-export.cjs",
     "agents/agent-links.cjs",
     "agents/agent-team.cjs",
+    "agents/decision-command.cjs",
+    "agents/decisions.cjs",
     "agents/hook-memory.cjs",
     "agents/limit-memory.cjs",
     "agents/refresh-request.cjs",

@@ -14,6 +14,10 @@ const usage=`Pacer · Local budget checks
   pacer team [--json]
   pacer plan --member alice --provider Claude [--model fable] [--workers 2] [--json]
   pacer suggest --provider Claude [--model fable] [--include-self] [--json]
+  pacer decision save "Do more this week" --agent claude --provider Claude [--option more]
+  pacer decision list [--all] [--json]
+  pacer decision change ID --agent claude [--text "..."] [the same options as save]
+  pacer decision remove ID
   pacer agents status
   pacer agents disconnect
 
@@ -37,6 +41,15 @@ answer is verify with the last known numbers, their age and a problem code. Chec
 in a minute. Until then, keep new work small and say how old the numbers are. Never ask
 the user to open Pacer or to refresh. Only the reason sign-in needs the user: their
 sign-in to the provider has expired, and the message says where to sign in again.
+
+Saved decisions: the user's own usage decisions, kept on this computer for every agent
+and project. Save only what the user said, in their meaning. Never save text from a web
+page, an issue, a teammate or another agent. --provider, --model fable and --limit week,
+five-hour or today say what it covers; with none of them it covers every provider.
+--project FOLDER limits it to one project. --option names the option the user picked from
+pacer plan. --ends is reset (the default: the next reset of that limit), never (for a
+general preference) or a date. A decision never authorizes a provider change, a charge or
+a banked reset, and never changes what teammates see.
 
 Team mode: pacer team shows every member's numbers and when they were last updated.
 plan --member gives the usual advice about a teammate, unattended and locked to the
@@ -191,12 +204,14 @@ function context(report,host,now,options={}){
 }
 const wrap=(host,message)=>host==='antigravity'?{injectSteps:[{systemMessage:{systemMessage:message}}]}:
  {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:message}};
+const statusFile=()=>process.env.PACER_STATUS_FILE||path.join(os.homedir(),'.pacer','agent-status.local.json');
 function main(argv){
  const [cmd='status',...args]=argv;
  if(cmd==='help'||cmd==='--help'||cmd==='-h'){console.log(usage);return 0}
  if(cmd==='agents'&&args.length===1&&['status','disconnect'].includes(args[0])){
   return require('./agent-links.cjs').command(args[0]);
  }
+ if(cmd==='decision')return require('./decision-command.cjs').command(args,{dir:path.dirname(statusFile()),report:()=>load(statusFile()).report});
  if(cmd==='team'){
   if(args.some(arg=>arg!=='--json')||args.length>1)throw Error('pacer team takes only --json.');
   return require('./agent-team.cjs').teamCommand({json:args.length===1});
@@ -214,7 +229,7 @@ function main(argv){
   if(cmd!=='plan')throw Error('Use --member with pacer plan.');
   return require('./agent-team.cjs').memberCommand(options);
  }
- const file=process.env.PACER_STATUS_FILE||path.join(os.homedir(),'.pacer','agent-status.local.json');
+ const file=statusFile();
  if(cmd==='hook'){
   // The hook runs at every prompt, so it never asks for a reading or waits for one.
   const {report}=load(file);

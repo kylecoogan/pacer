@@ -1,0 +1,126 @@
+'use strict';
+// The user's usage decisions: saved by any agent, kept on this computer, and ended with the limit they cover (#17).
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {spawn,spawnSync}=require('node:child_process');
+const {decisions}=require('../../build/app/agents/decisions.cjs');
+const {preferences}=require('../../build/app/agents/agent-advice.cjs');
+const cli=require.resolve('../../build/app/agents/agent-cli.cjs');
+const hour=3600000,day=24*hour,start=Date.parse('2027-05-03T16:00Z');
+const limit=(now,left,hours)=>({left,observedAt:now-60000,resetAt:now+hours*hour});
+function report(now,claude={}){
+ const base={state:'ready',observedAt:now-60000,weekLeft:43,resetAt:now+72*hour,todayLeft:10,budget:16,dayEnds:now+8*hour,delta:0,session:limit(now,60,2),banked:null};
+ return {version:1,updatedAt:now,accounts:[{name:'Codex',...base,resetAt:now+50*hour},{name:'Claude',...base,fable:limit(now,60,70),...claude}],
+  preferences:preferences({enabled:true,maxWorkers:2},['Codex','Claude'])};
+}
+function folder(t){
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer decisions '));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ return dir;
+}
+const at=(now=start,r=report(start))=>({report:r,now});
+const active=(store,now,r)=>store.list(at(now,r)).decisions.filter(d=>d.active).map(d=>d.text).sort();
+test('with no stated end a decision lasts until the limit it covers resets; a general preference stays',t=>{
+ const store=decisions(folder(t)),cases=[['week',{provider:'Claude'},72],['week too',{provider:'Claude',limit:'week'},72],['five',{provider:'Claude',limit:'five-hour'},2],
+  ['today',{provider:'Claude',limit:'today'},8],['fable',{model:'fable'},70],['all',{},50]];
+ for(const [text,scope,hours] of cases)assert.equal(store.save({text,agent:'claude',...scope},at()).endsAt,start+hours*hour,text);
+ store.save({text:'always',agent:'claude',ends:'never'},at());
+ store.save({text:'trip',agent:'codex',ends:'2027-05-07'},at());
+ assert.equal(active(store,start+hour).length,8);
+ assert.deepEqual(active(store,start+49*hour),['all','always','fable','trip','week','week too']);
+ assert.deepEqual(active(store,start+71*hour),['always','trip','week','week too']);
+ assert.deepEqual(active(store,start+400*day),['always']);
+});
+test('a limit that is reset early ends the decision too',t=>{
+ const store=decisions(folder(t));
+ store.save({text:'week',agent:'a',provider:'Claude'},at());
+ const later=start+hour;
+ assert.deepEqual(active(store,later,report(later,{resetAt:start+72*hour+60000})),['week'],'a small drift is the same week');
+ assert.deepEqual(active(store,later,report(later,{resetAt:later+7*day})),[]);
+});
+test('saved without a reading, a decision ends with the window it was made in, or after one window at most',t=>{
+ const store=decisions(folder(t)),none={version:1,accounts:[]};
+ store.save({text:'week',agent:'a',provider:'Claude'},{report:null,now:start});
+ store.save({text:'five',agent:'a',provider:'Claude',limit:'five-hour'},{report:null,now:start});
+ assert.deepEqual(active(store,start+4*hour,none),['five','week']);
+ assert.deepEqual(active(store,start+5*hour,none),['week']);
+ const later=start+2*day;
+ assert.deepEqual(active(store,later,report(later,{resetAt:start+3*day})),['week'],'the same week');
+ assert.deepEqual(active(store,later,report(later,{resetAt:later+6.9*day})),[],'a new week has started');
+ assert.deepEqual(active(store,start+7*day,none),[]);
+});
+test('text is kept short, on one line, and without hidden characters or quotation marks',t=>{
+ const store=decisions(folder(t)),save=text=>store.save({text,agent:'claude'},at()).text;
+ assert.equal(save('Do\nmore\u0007 \u202ethis\u200b “week”\r\n\tplease\u2028now'),"Do more this 'week' please now");
+ assert.equal(save('é'.repeat(200)).length,200);
+ for(const bad of ['','  \n','\u200b','x'.repeat(201),null])assert.throws(()=>save(bad),/decide/);
+ for(const agent of [undefined,'','a/b','<x>','x'.repeat(31)])assert.throws(()=>store.save({text:'x',agent},at()),/which agent/);
+});
+test('wrong scopes, options and ends are refused with a reason and save nothing',t=>{
+ const store=decisions(folder(t));
+ for(const bad of [{provider:'Copilot'},{model:'opus'},{model:'fable',provider:'Codex'},{model:'fable',limit:'week'},{limit:'month'},{option:'buy'},
+  {ends:'soon'},{ends:'2027-02-31'},{ends:'2020-01-01'}])assert.throws(()=>store.save({text:'x',agent:'a',...bad},at()),e=>!!e.userMessage,JSON.stringify(bad));
+ assert.deepEqual(store.list(at()),{decisions:[],damaged:[]});
+});
+test('a change keeps what it does not name, and removing one leaves the others',t=>{
+ const store=decisions(folder(t)),d=store.save({text:'Do more',agent:'claude',provider:'Claude',option:'more'},at()),other=store.save({text:'b',agent:'codex'},at());
+ const changed=store.change(d.id,{text:'Do a bit more'},at(start+hour));
+ assert.deepEqual([changed.text,changed.provider,changed.option,changed.savedAt,changed.endsAt,changed.agent],['Do a bit more','Claude','more',start,d.endsAt,'claude']);
+ const moved=store.change(d.id,{model:'fable'},at(start+hour));
+ assert.deepEqual([moved.provider,moved.model,moved.endsAt],['Claude','fable',start+70*hour]);
+ assert.equal(store.change(d.id,{ends:'never'},at()).endsAt,null);
+ store.remove(d.id);
+ assert.deepEqual(store.list(at()).decisions.map(x=>x.id),[other.id]);
+ for(const id of [d.id,'../../x','',undefined]){assert.throws(()=>store.remove(id));assert.throws(()=>store.change(id,{text:'x'},at()))}
+});
+test('damaged files are named and cost nothing else',t=>{
+ const dir=folder(t),store=decisions(dir),keep=store.save({text:'good',agent:'a'},at()),put=(name,text)=>fs.writeFileSync(path.join(dir,'decisions',name),text);
+ const raw=JSON.parse(fs.readFileSync(path.join(dir,'decisions',keep.id+'.json'),'utf8'));
+ put('00000001.json','{broken');put('00000002.json','x'.repeat(9000));put('00000003.json',JSON.stringify({...raw,id:'00000003',text:'a'.repeat(5000)}));
+ put('00000004.json',JSON.stringify({...raw,id:'00000004',provider:'Other'}));put('note.json','{}');fs.mkdirSync(path.join(dir,'decisions','00000005.json'));
+ const found=store.list(at());
+ assert.deepEqual(found.decisions.map(d=>d.text),['good']);assert.equal(found.damaged.length,6);
+ store.save({text:'still works',agent:'a'},at());store.remove('00000001');
+ const blocked=folder(t);fs.writeFileSync(path.join(blocked,'decisions'),'x');
+ assert.deepEqual(decisions(blocked).list(at()),{decisions:[],damaged:['decisions']});
+ assert.throws(()=>decisions(blocked).save({text:'x',agent:'a'},at()));
+});
+test('decisions that ended a month ago are cleared, and the number is limited',t=>{
+ const dir=folder(t),store=decisions(dir),has=id=>store.list(at()).decisions.some(d=>d.id===id);
+ const old=store.save({text:'old',agent:'a'},at());
+ store.save({text:'new',agent:'a',ends:'never'},{report:null,now:start+20*day});
+ assert.ok(has(old.id),'recently ended ones can still be listed');
+ const last=store.save({text:'newer',agent:'a',ends:'never'},{report:null,now:start+40*day});
+ assert.ok(!has(old.id));
+ const raw=fs.readFileSync(path.join(dir,'decisions',last.id+'.json'),'utf8');
+ for(let i=0;i<198;i++){const id=(i+16).toString(16).padStart(8,'0');fs.writeFileSync(path.join(dir,'decisions',id+'.json'),raw.replace(last.id,id))}
+ assert.throws(()=>store.save({text:'one too many',agent:'a'},at()),/200 saved/);
+});
+function command(t){
+ const home=folder(t),file=path.join(home,'.pacer','agent-status.local.json');
+ fs.mkdirSync(path.dirname(file));fs.writeFileSync(file,JSON.stringify(report(Date.now())));
+ const env={...process.env,HOME:home,USERPROFILE:home,PACER_STATUS_FILE:file};
+ return {home,env,run(args,code=0){
+  const r=spawnSync(process.execPath,[cli,...args],{cwd:home,encoding:'utf8',env,timeout:30000,windowsHide:true});
+  assert.equal(r.status,code,r.stderr+r.stdout);return r.stdout||r.stderr;
+ }};
+}
+test('the command saves, lists, changes and removes, in words and JSON',t=>{
+ const c=command(t);
+ const saved=JSON.parse(c.run(['decision','save','Do more this week','--agent','claude','--provider','claude','--option','more','--json'])).decision;
+ assert.deepEqual([saved.text,saved.provider,saved.option,saved.savedBy,saved.ends],['Do more this week','Claude','more','claude','reset']);
+ assert.match(c.run(['decision','list']),/“Do more this week” · Claude · until .* · saved .* by claude · [0-9a-f]{8}/);
+ c.run(['decision','change',saved.id,'--ends','never','--agent','codex']);
+ const [d]=JSON.parse(c.run(['decision','list','--json'])).decisions;
+ assert.deepEqual([d.ends,d.endsAt,d.savedBy,d.active],['never',null,'codex',true]);
+ c.run(['decision','remove',saved.id]);assert.match(c.run(['decision','list']),/No saved decisions/);
+ for(const bad of [['save','x'],['save','--agent','a'],['save','x','y','--agent','a'],['list','--agent','a'],['remove'],['change',saved.id,'--agent','a'],['erase'],[]])c.run(['decision',...bad],2);
+});
+test('agents that save at the same moment lose nothing',async t=>{
+ const c=command(t),texts=Array.from({length:12},(_,i)=>'decision '+i);
+ const codes=await Promise.all(texts.map(text=>new Promise(resolve=>spawn(process.execPath,[cli,'decision','save',text,'--agent','claude'],{env:c.env,windowsHide:true,stdio:'ignore'}).once('exit',resolve))));
+ assert.deepEqual([...new Set(codes)],[0]);
+ const {decisions:found,damaged}=JSON.parse(c.run(['decision','list','--json']));
+ assert.deepEqual(found.map(d=>d.text).sort(),[...texts].sort());assert.deepEqual(damaged,[]);
+ assert.ok(fs.readdirSync(path.join(c.home,'.pacer','decisions')).every(f=>f.endsWith('.json')));
+});
