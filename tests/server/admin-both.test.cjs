@@ -551,6 +551,58 @@ test('rotate leaves a Pacer-only member alone when agent-mail cannot take their 
   }
 });
 
+// Run the command as if at a terminal, and type each answer when its prompt appears.
+function adminTyping(args, answers) {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, ['--import', 'data:text/javascript,process.stdin.isTTY=true', ADMIN, ...args], {
+      env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, PACER_SYNC_URL: pacer.url, AGENT_MAIL_URL: mail.url },
+      stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+    const waiting = Object.entries(answers);
+    let out = '', err = '', silent = false, timer;
+    // An open pipe, unlike a terminal, keeps the command alive, so close it once the command has answered.
+    // `silent` means it said nothing after the last key, until its input closed.
+    const answered = () => { if (!waiting.length && timer) { clearTimeout(timer); child.stdin.end(); } };
+    child.stdin.on('error', () => {}); // The command may exit first.
+    child.stdout.on('data', chunk => { out += chunk; answered(); });
+    child.stderr.on('data', chunk => {
+      err += chunk;
+      if (/Nothing changed|Could not/.test(err)) answered();
+      if (waiting.length && err.includes(waiting[0][0] + ': ')) {
+        child.stdin.write(waiting.shift()[1]);
+        if (!waiting.length) timer = setTimeout(() => { silent = true; child.stdin.end(); }, 5000);
+      }
+    });
+    child.on('exit', code => {
+      clearTimeout(timer);
+      outputs.push(out + err);
+      resolve({ code, out, err, silent });
+    });
+  });
+}
+
+test('admin tokens can be typed at the prompt and are not shown', async () => {
+  const name = fresh();
+  const result = await adminTyping(['add', name], { PACER_ADMIN_TOKEN: PACER_ADMIN + '\r', AGENT_MAIL_ADMIN_TOKEN: MAIL_ADMIN + '\r' });
+  assert.equal(result.code, 0, result.err);
+  assert.ok(await pacerTokenWorks(tokenAfter(result.out, 'Pacer')));
+});
+
+test('Ctrl+C or Ctrl+D at a prompt stops with exit 2 and changes nothing', async () => {
+  for (const key of ['\x03', '\x04']) {
+    const name = fresh();
+    const first = await adminTyping(['add', name], { PACER_ADMIN_TOKEN: key });
+    assert.equal(first.code, 2, JSON.stringify(key) + first.err);
+    assert.equal(first.silent, false);
+    assert.match(first.err, /No PACER_ADMIN_TOKEN given\. Nothing changed/);
+    const second = await adminTyping(['add', name], { PACER_ADMIN_TOKEN: PACER_ADMIN + '\r', AGENT_MAIL_ADMIN_TOKEN: key });
+    assert.equal(second.code, 2, JSON.stringify(key) + second.err);
+    assert.equal(second.silent, false);
+    assert.match(second.err, /No AGENT_MAIL_ADMIN_TOKEN given\. Nothing changed/);
+    assert.ok(!(await pacerMembers()).includes(name));
+  }
+});
+
 // Last, so it sees what every command above printed.
 test('no command printed an admin token', () => {
   assert.ok(outputs.length > 20, 'the commands above ran');

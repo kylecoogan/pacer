@@ -319,16 +319,21 @@ function parse(argv) {
   return { command, name: checkName(command, name) };
 }
 
-// Ask for a secret on the terminal without echoing it.
+// Ask for a secret on the terminal without echoing it. Gives '' if the prompt closes without an answer
+// (Ctrl+C or Ctrl+D).
 function prompt(question) {
   const readline = require('node:readline');
   return new Promise(resolve => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stderr, terminal: true });
     rl._writeToOutput = text => { if (text.includes(question)) process.stderr.write(question); };
-    rl.question(question, answer => {
-      rl.close();
+    let typed = '';
+    rl.on('close', () => {
       process.stderr.write('\n');
-      resolve(answer.trim());
+      resolve(typed);
+    });
+    rl.question(question, answer => {
+      typed = answer.trim();
+      rl.close();
     });
   });
 }
@@ -349,7 +354,7 @@ async function settings(env) {
     if (env[key]) return env[key];
     if (!process.stdin.isTTY) throw new Stop(EXIT.usage, `Set ${key}, or run this in a terminal to type it at a prompt.`);
     const typed = await prompt(key + ': ');
-    if (!typed) throw new Stop(EXIT.usage, `No ${key} given.`);
+    if (!typed) throw new Stop(EXIT.usage, `No ${key} given. Nothing changed.`);
     return typed;
   };
   return {
