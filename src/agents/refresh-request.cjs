@@ -3,7 +3,7 @@
 // reads usage again and answers. Nobody starts an app. Both files hold only provider names, a state and a time.
 //
 // ask({ dir, providers })        // command: leaves a request; returns its time, or null when nothing can be written
-// answered(dir, at)              // command: 'checking' or 'done' for a request made at that time, or null
+// answered(dir, at, now)         // command: 'checking' or 'done' for a request made at that time, or null
 // listener({ dir, enabled, renew }).tick()   // app: call about twice a second; renew(name) reads one provider
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{randomUUID}=require('node:crypto');
 const {names}=require('./agent-advice.cjs');
@@ -34,22 +34,25 @@ function ask({dir,tmp=os.tmpdir(),providers,now=Date.now()}){
  }
  return null;
 }
-function answered(dir,at){
+// An answer from later than now was written before the clock was set back.
+function answered(dir,at,now=Infinity){
  const value=read(path.join(dir,answerName));
- return value&&value.at>=at&&['checking','done'].includes(value.state)?value.state:null;
+ return value&&value.at>=at&&value.at<=now&&['checking','done'].includes(value.state)?value.state:null;
 }
 function listener({dir,tmp=os.tmpdir(),enabled,renew,now=Date.now}){
  const finished=new Map(),busy=new Map();
  let latest=0;
  function one(name){
   if(busy.has(name))return busy.get(name);
-  if(now()-(finished.get(name)??-Infinity)<gap)return null;
+  const since=now()-(finished.get(name)??-Infinity);
+  if(since>=0&&since<gap)return null;
   const job=Promise.resolve().then(()=>renew(name)).catch(()=>{}).finally(()=>{busy.delete(name);finished.set(name,now())});
   busy.set(name,job);
   return job;
  }
  async function tick(){
   if(!enabled())return;
+  if(latest>now())latest=0;
   const jobs=[];
   let at=0;
   for(const file of places(dir,tmp)){

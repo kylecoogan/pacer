@@ -29,7 +29,7 @@ function create({file,now=Date.now}){
   const same=last&&last.state===next.state&&last.reason===next.reason;
   if(same)Object.assign(last,{to:at,count:last.count+1,readingAt:next.readingAt});
   else{list.push({from:at,to:at,count:1,...next});list.splice(0,list.length-kept)}
-  if(!same||now()-savedAt>=saveEvery){savedAt=now();save()}
+  if(!same||Math.abs(now()-savedAt)>=saveEvery){savedAt=now();save()}
  }
  return {record};
 }

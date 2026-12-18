@@ -6,6 +6,8 @@
 // force(name)            // starts an official read; resolves to the collector's answer, or null
 // status(name)           // the collector's answer without a new read, or null
 // publish(name, answer)  // hands over the final answer
+//
+// Waits start again when the clock is earlier than when they began.
 const delays=[60000,120000,300000];
 // One missed 5-minute reading, plus time for the read itself.
 const missed=6.5*60000;
@@ -15,9 +17,9 @@ function create({force,status,publish,now=Date.now,wait=ms=>new Promise(r=>setTi
  function renew(name){
   if(jobs.has(name))return jobs.get(name);
   const job=(async()=>{
-   const deadline=now()+timeout;
+   const began=now(),waiting=()=>now()>=began&&now()<began+timeout;
    let answer=await force(name);
-   while(checking(answer)&&now()<deadline){await wait(1000);answer=await status(name)??answer}
+   while(checking(answer)&&waiting()){await wait(1000);answer=await status(name)??answer}
    // A read that is still running can answer later, through the usual polling.
    if(!checking(answer))await publish(name,answer);
   })().catch(()=>{}).finally(()=>jobs.delete(name));
@@ -31,9 +33,9 @@ function create({force,status,publish,now=Date.now,wait=ms=>new Promise(r=>setTi
   const read=Date.parse(c.sourceObservedAt),late=at-read>missed;
   if(!late&&!['error','offline'].includes(c.state)){tries.delete(row.name);return false}
   let next=tries.get(row.name);
-  if(!next)tries.set(row.name,next={count:0,at:late?at:at+delays[0]});
+  if(!next||at<next.since)tries.set(row.name,next={count:0,since:at,at:late?at:at+delays[0]});
   if(at<next.at||jobs.has(row.name))return false;
-  next.at=at+delays[Math.min(next.count++,delays.length-1)];
+  next.since=at;next.at=at+delays[Math.min(next.count++,delays.length-1)];
   return true;
  }
  // Call with the dashboard rows at every scheduled poll. Returns the providers it started to read.
@@ -45,4 +47,21 @@ function create({force,status,publish,now=Date.now,wait=ms=>new Promise(r=>setTi
  // After sleep, earlier waits no longer count.
  return {renew,tick,wake:()=>tries.clear(),busy:name=>jobs.has(name)};
 }
-module.exports={create,delays,missed};
+// Reads a provider because an agent is waiting. If its collector has stopped for good, it may be started again, but
+// only through relaunch, which has the app's own limits: agents can ask every minute.
+//
+// renew(name)     // reads the provider once
+// offline(name)   // whether that read found no collector
+// relaunch(name)  // the source manager's recover(): resolves to the collectors it looked at, [] when none is due
+// answers(name)   // whether the collector answers now
+function forAgent({renew,offline,relaunch,answers,wait=ms=>new Promise(r=>setTimeout(r,ms))}){
+ return async name=>{
+  await renew(name);
+  if(!offline(name))return;
+  const found=await relaunch(name);
+  if(!found.some(source=>['starting','waiting','available'].includes(source.state)))return;
+  for(let tries=0;tries<10&&!await answers(name);tries++)await wait(500);
+  await renew(name);
+ };
+}
+module.exports={create,forAgent,delays,missed};

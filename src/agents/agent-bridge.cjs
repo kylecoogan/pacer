@@ -54,8 +54,14 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
    return true;
   }catch{publishError=true;return false}
  }
- function apply(before,input,save,{changedLinks=true}={}){
+ function apply(before,input,write,{changedLinks=true}={}){
   const next=validate(input),prefs=next.agents;
+  // A budget worked out for another schedule no longer counts. The reading itself does.
+  const save=value=>{
+   const saved=write(value);
+   if(JSON.stringify(next.schedule)!==JSON.stringify(before.schedule))limits.forgetPlan();
+   return saved;
+  };
   if(!prefs.enabled&&!before.agents?.enabled)return save(next);
   let undo;
   try{

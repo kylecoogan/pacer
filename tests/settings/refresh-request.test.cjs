@@ -82,6 +82,31 @@ test('requests are for now, go to the temporary folder when needed, and read eac
  assert.equal(other,time);
  await l.tick();assert.equal(read.length,3);assert.equal(answered(h.dir,time),'done');
 });
+test('after the clock is set back, requests are read again and an answer from before does not count',async t=>{
+ const h=home(t);
+ let time=Date.now(),reads=0;
+ const l=listener({dir:h.dir,tmp:h.tmp,enabled:()=>true,renew:async()=>{reads++},now:()=>time});
+ const request=async()=>{const at=ask({dir:h.dir,tmp:h.tmp,providers:['Claude'],now:time});await l.tick();return at};
+ await request();assert.equal(reads,1);
+ time-=120*minute;
+ assert.equal(answered(h.dir,time,time),null);
+ const at=await request();
+ assert.deepEqual([reads,answered(h.dir,at,time)],[2,'done']);
+ time+=30000;await request();assert.equal(reads,2,'still at most once a minute');
+});
+test('the prompt hook answers well inside its 3-second limit, also when the reading is old',async t=>{
+ const h=home(t);
+ publish(h.file,report(Date.now()-20*minute));
+ // A busy computer can slow down one start. A hook that waits is slow every time.
+ let best=Infinity;
+ for(let i=0;i<6&&best>=1800;i++){
+  const hook=await run(h,'hook','--host','claude');
+  assert.deepEqual([hook.code,hook.err],[0,'']);
+  best=Math.min(best,hook.took);
+ }
+ assert.ok(best<1800,best+' ms');
+ assert.deepEqual(fs.readdirSync(h.dir).sort(),['agent-status.local.json','tmp']);
+});
 test('reports replaced while agents read them are always readable',async t=>{
  const h=home(t);
  publish(h.file,report(Date.now()));

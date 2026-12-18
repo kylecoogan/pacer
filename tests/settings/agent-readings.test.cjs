@@ -18,16 +18,18 @@ function claude(at,{weekly=20,session=30,fable=40,end=reset+week,sessionEnd=star
  }
  return input;
 }
-function pacer(t){
+const expired={access:{numeric:false,status:'user-action',reason:'Not logged in',actionRequired:'sign-in'},
+ reader:{state:'user-action',reason:'Not logged in',actionRequired:'sign-in'},windows:[]};
+function pacer(t,name='Claude'){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer readings '));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
- const store=new Store(),settings={providers:['Claude'],agents:{enabled:true}};
+ const store=new Store(),settings={providers:[name],agents:{enabled:true}};
  let bridge=create({home}),pair;
  return {
   store,home,
   restart(){bridge=create({home})},
-  read(answer,at){store.begin('Claude',at);pair=store.update('Claude',answer,at);return this.report(at)},
-  begin(at){pair=store.begin('Claude',at);return this.report(at)},
+  read(answer,at){store.begin(name,at);pair=store.update(name,answer,at);return this.report(at)},
+  begin(at){pair=store.begin(name,at);return this.report(at)},
   report:at=>bridge.full(settings,[pair.dashboard],at)
  };
 }
@@ -138,4 +140,73 @@ test('no advice tells an agent to open Pacer or to have the user update it',t=>{
   for(const mode of ['interactive','autonomous'])for(const provider of ['Claude','Codex'])texts.push(plan(report,{mode,provider},at).message,plan(report,{mode,provider},at+hour).message);
  }
  for(const text of texts)assert.doesNotMatch(text,/open pacer|check pacer|refresh|undefined|null/i);
+});
+// What the next check can do after the provider said that the sign-in expired, for each provider.
+const signIns={
+ Claude:{good:claude,expired:()=>expired,next:failures},
+ Codex:{good:at=>raw('Codex',at,reset+week,20),
+  expired:at=>({...raw('Codex',at-5*minute,reset+week,20),error:'Official quota read failed (code 401).',actionRequired:'sign-in'}),
+  next:{'a collector that does not answer':()=>null,'another error':()=>({...raw('Codex',start,reset+week,20),error:'Official quota request timed out.'}),
+   'the old reading again':()=>raw('Codex',start,reset+week,20)}}
+};
+for(const [provider,{good,expired,next}] of Object.entries(signIns))for(const [name,answer] of Object.entries(next))
+test(provider+': an expired sign-in still wins after '+name+', also after a restart, until a newer reading',t=>{
+ const p=pacer(t,provider),options={provider,mode:'autonomous'};
+ const check=(report,at)=>{
+  const result=plan(report,options,at);
+  assert.deepEqual([result.reason,result.problem,handoff(report,options,at).handoff],['sign-in','sign-in',false]);
+ };
+ assert.equal(handoff(p.read(good(start),start),options,start).handoff,true);
+ let at=start+5*minute;check(p.read(expired(at),at),at);
+ at+=minute;check(p.read(answer(at),at),at);
+ check(p.begin(at+1000),at+1000);
+ p.restart();at+=minute;check(p.read(answer(at),at),at);
+ at+=minute;
+ assert.equal(handoff(p.read(good(at),at),options,at).handoff,true,'a newer reading ends it');
+ at+=minute;assert.equal(handoff(p.read(null,at),options,at).handoff,true,'and it stays ended');
+});
+test('a limit from another account is not used for the account that is signed in now',t=>{
+ const other={weekly:50,end:reset+week-36*hour},at=start+5*minute;
+ for(const [left,options,reason] of [[{fable:null},{model:'fable'},'fable-unverified'],[{session:null},{},'five-hour-unverified']]){
+  const p=pacer(t);
+  p.read(claude(start),start);
+  let report=p.read(claude(at,{...other,...left}),at);
+  assert.equal(ask(report,at,options).reason,reason);assert.equal(handoff(report,{provider:'Claude',...options},at).handoff,false);
+  p.restart();report=p.read(claude(at+minute,{...other,...left}),at+minute);
+  assert.equal(ask(report,at+minute,options).reason,reason,'after a restart');
+  // The same week, but the provider was signed out in between.
+  const q=pacer(t);
+  q.read(claude(start),start);q.read(expired,start+minute);q.read(null,start+2*minute);
+  assert.equal(ask(q.read(claude(at,left),at),at,options).reason,reason,'after a sign-in failure');
+  assert.equal(ask(q.read(claude(at+minute,left),at+minute),at+minute,options).reason,reason,'and later');
+ }
+});
+test('a limit at 0 blocks after a sign-in failure or another weekly reset, and a reset shown a minute apart is the same week',t=>{
+ const at=start+5*minute,p=pacer(t);
+ p.read(claude(start,{session:100}),start);p.read(expired,start+minute);
+ assert.equal(ask(p.read(claude(at,{session:null,end:reset+week-36*hour}),at),at).reason,'five-hour-limit');
+ const q=pacer(t);
+ q.read(claude(start),start);
+ assert.equal(row(ask(q.read(claude(at,{fable:null,end:reset+week-minute}),at),at,{model:'fable'})).fable.left,60);
+});
+test('setting the clock back does not keep a provider signed out',t=>{
+ const p=pacer(t);
+ p.read(expired,start+2*hour);
+ p.read(null,start);
+ assert.notEqual(ask(p.read(claude(start+minute),start+minute),start+minute).reason,'sign-in');
+});
+test('a new schedule ends the remembered budget, not the reading',t=>{
+ const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer schedule '));
+ t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+ const cli=require.resolve('../../build/app/agents/agent-cli.cjs');
+ const schedule={timezone:'UTC',startHour:8,endHour:22,weekdayWeights:[1,1,1,1,1,1,1]};
+ const before={providers:['Claude'],shortcuts:{peek:'',toggle:''},schedule,agents:{enabled:true,clients:[],allowed:['Claude']}};
+ const at=start+minute,bridge=create({home,cli}),good=new Store();
+ bridge.full(before,[good.update('Claude',claude(start),start).dashboard],start);
+ const silent=()=>[new Store().update('Claude',null,at).dashboard],answer=()=>ask(bridge.full(before,silent(),at),at);
+ const save=value=>bridge.apply(before,value,v=>v,{changedLinks:false});
+ save({...before,agents:{...before.agents,maxWorkers:2}});
+ assert.equal(answer().lastKnown,null);assert.notEqual(row(answer()).todayLeft,null,'another setting keeps the budget');
+ save({...before,schedule:{...schedule,startHour:12}});
+ assert.deepEqual([answer().reason,row(answer()).weekLeft,row(answer()).todayLeft],['budget-unknown',80,null]);
 });

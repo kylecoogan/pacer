@@ -1,7 +1,7 @@
 'use strict';
 // Pacer reads again by itself after a failed check or sleep, without hurrying the official tools.
 const test=require('node:test'),assert=require('node:assert/strict');
-const {create}=require('../../build/app/providers/reading-recovery.cjs');
+const {create,forAgent}=require('../../build/app/providers/reading-recovery.cjs');
 const minute=60000,start=Date.parse('2026-10-05T18:00:00Z');
 const row=(state,read,extra={})=>({name:'Claude',collection:{state,sourceObservedAt:new Date(read).toISOString(),...extra}});
 function recovery(answers=[]){
@@ -31,6 +31,13 @@ test('an overdue reading is read at once, and waking up ends an earlier wait',as
  r.at(start+15000);assert.deepEqual(r.tick([row('error',start-60*minute)]),[],'no tight loop');
  r.wake();assert.deepEqual(r.tick([row('error',start-60*minute)]),['Claude']);
 });
+test('setting the clock back does not delay the next try',async()=>{
+ const r=recovery(),old=start-120*minute;
+ await poll(r,2,()=>row('error',start));
+ const count=r.forced.length;
+ for(const at of [old,old+minute]){r.at(at);if(r.tick([row('error',old-minute)]).length)await r.renew('Claude')}
+ assert.equal(r.forced.length,count+1);
+});
 test('a paused collector or an expired sign-in is left to the normal schedule',async()=>{
  for(const state of [row('paused',start-60*minute),row('error',start-60*minute,{code:'sign-in'}),row('error',start-60*minute,{actionRequired:'sign-in'})])
   assert.deepEqual(await poll(recovery(),10,()=>state),[]);
@@ -47,4 +54,17 @@ test('each provider has one read at a time, and a failure does not throw',async(
  const r=create({force:async()=>{calls++;throw Error('failed')},status:async()=>null,publish(){}});
  await Promise.all([r.renew('Codex'),r.renew('Codex')]);
  assert.equal(calls,1);
+});
+test('agents cannot restart a collector more often than the app itself does',async()=>{
+ const Sources=require('../../build/app/providers/sources.cjs'),launched=[];
+ let time=start,reads=0;
+ const manager=Sources.create({config:{Claude:'C:\\pacers\\ClaudePacer-v0.3.exe'},reachable:async()=>false,running:async()=>false,exists:()=>true,launch:async f=>{launched.push(f)},now:()=>time});
+ const renew=forAgent({renew:async name=>{reads++;manager.observe(name,false)},offline:()=>true,
+  relaunch:name=>manager.recover([name]),answers:async()=>false,wait:async()=>{}});
+ for(let i=0;i<60;i++){time+=minute;await renew('Claude')}
+ assert.equal(launched.length,Sources.MAX_RECOVERY_CHECKS);
+ assert.ok(reads>=60);
+ manager.observe('Claude',true);
+ for(let i=0;i<3;i++){time+=6*minute;await renew('Claude')}
+ assert.ok(launched.length>Sources.MAX_RECOVERY_CHECKS,'an answer from the collector resets the count');
 });
