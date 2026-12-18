@@ -12,7 +12,9 @@ const gitFolders=[process.env.ProgramFiles,process.env.ProgramW6432,process.env[
  process.env.LOCALAPPDATA&&path.join(process.env.LOCALAPPDATA,'Programs')].filter(Boolean);
 const sh=windows?gitFolders.map(dir=>path.join(dir,'Git','bin','sh.exe')).find(file=>fs.existsSync(file)):undefined;
 const skip=!windows?'Only Windows installs both commands.':false;
-const skipSh=skip||(sh?false:'Git for Windows sh.exe was not found in the standard install folders.');
+const missingSh='Git for Windows sh.exe was not found in the standard install folders.';
+// On CI a missing sh fails these tests, so a passing run always covered them.
+const skipSh=skip||(sh||process.env.CI?false:missingSh);
 
 function setup(t,options={}){
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer sh ó 日本 '));
@@ -31,6 +33,7 @@ function setup(t,options={}){
  };
  // The script comes from a file, so its quoting reaches sh exactly as written.
  const inSh=(script,more)=>{
+  assert.ok(sh,missingSh+' Install Git for Windows on this CI machine.');
   fs.writeFileSync(path.join(home,'script.sh'),script+'\n');
   return run(sh,['script.sh'],more);
  };
