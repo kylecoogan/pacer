@@ -26,6 +26,8 @@ function args(script){
   "$e=[Text.Encoding]::UTF8.GetBytes('"+entropy+"');$i=[Console]::In.ReadToEnd();";
  return ['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(prelude+script,'utf16le').toString('base64')];
 }
+// PowerShell can start slowly on a busy computer: allow 2 minutes and retry once after a timeout.
+const timeout=120000;
 function outcome(result){
  // Exit code 3: the blob could not be decrypted for this user. It is not a token, and not a store failure.
  if(result.status===3&&!result.error)return null;
@@ -37,20 +39,27 @@ function outcome(result){
  return result.stdout.trim();
 }
 function powershell(script,input){
- return outcome(spawnSync(exe(),args(script),{input,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:65536}));
+ const start=()=>spawnSync(exe(),args(script),{input,encoding:'utf8',windowsHide:true,timeout,maxBuffer:65536});
+ let result=start();
+ if(result.error?.code==='ETIMEDOUT')result=start();
+ return outcome(result);
 }
 // The same, without blocking the caller's event loop (the desktop app's main process).
 function powershellAsync(script,input){
- return new Promise(resolve=>{
+ const start=()=>new Promise(resolve=>{
   const child=spawn(exe(),args(script),{windowsHide:true,stdio:['pipe','pipe','ignore']});
-  let stdout='';
-  const timer=setTimeout(()=>child.kill(),30000);
+  let stdout='',timedOut=false;
+  const timer=setTimeout(()=>{timedOut=true;child.kill()},timeout);
   child.stdout.setEncoding('utf8').on('data',chunk=>{stdout+=chunk;if(stdout.length>65536)child.kill()});
   child.stdin.on('error',()=>{});
   child.once('error',error=>{clearTimeout(timer);resolve({error})});
-  child.once('close',(status,signal)=>{clearTimeout(timer);resolve(signal?{error:Error(signal)}:{status,stdout})});
+  child.once('close',(status,signal)=>{
+   clearTimeout(timer);
+   resolve(timedOut?{error:Object.assign(Error('PowerShell timed out'),{code:'ETIMEDOUT'})}:signal?{error:Error(signal)}:{status,stdout});
+  });
   child.stdin.end(input);
- }).then(outcome);
+ });
+ return start().then(result=>result.error?.code==='ETIMEDOUT'?start():result).then(outcome);
 }
 const protect="[Console]::Out.Write([Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($i),$e,'CurrentUser')))";
 const unprotect="try{$p=[Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($i),$e,'CurrentUser')}catch{exit 3};[Console]::Out.Write([Text.Encoding]::UTF8.GetString($p))";
