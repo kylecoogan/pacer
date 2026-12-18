@@ -146,6 +146,25 @@ test('an install from before the sh command gains it at the next install',{skip}
  assert.equal(fs.existsSync(shell),false);assert.equal(fs.existsSync(cmd),false);
 });
 
+test('after an earlier version dropped its record, the sh command Pacer wrote is still updated and removed',{skip},t=>{
+ const {links,shell,cmd,manifestFile}=setup(t);
+ const recorded=()=>JSON.parse(fs.readFileSync(manifestFile,'utf8')).shell;
+ links.configure([],false);
+ const digest=recorded(),script=fs.readFileSync(shell,'utf8');
+ const downgrade=()=>{const {shell:dropped,...rest}=JSON.parse(fs.readFileSync(manifestFile,'utf8'));fs.writeFileSync(manifestFile,JSON.stringify(rest))};
+ // The earlier version rewrote the manifest without the sh command.
+ downgrade();links.configure([],false);
+ assert.equal(recorded(),digest,'the next install records it again');
+ downgrade();links.disconnect();
+ assert.equal(fs.existsSync(shell),false);assert.equal(fs.existsSync(cmd),false);
+ // The earlier version disconnected: it removed pacer.cmd and the manifest and left the sh command.
+ fs.writeFileSync(shell,script);
+ links.configure([],false);
+ assert.equal(recorded(),digest);
+ links.disconnect();
+ assert.equal(fs.existsSync(shell),false);
+});
+
 test('a pacer file that Pacer did not write, or that was edited, stays while pacer.cmd is installed',{skip},t=>{
  for(const content of ['#!/bin/sh\necho mine\n',Buffer.from([0x4d,0x5a,0,0xff,0xfe]),null]){
   const {links,folder,shell,cmd}=setup(t);

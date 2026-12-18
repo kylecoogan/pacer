@@ -218,12 +218,13 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
     }
     // Another program's pacer file, or one the user edited, stays as it is. It must not stop pacer.cmd from
     // being installed or updated. Its digest is kept, so undoing an edit makes the file Pacer's own again.
+    // A file identical to Pacer's script is Pacer's too: an earlier version drops the digest from the manifest.
+    const script=shellScript();
     let current;
     try{current=read(shell)}catch{}
-    if(current===null||current!==undefined&&digest(current)===previous.shell){
-     const script=install?shellScript():null;
+    if(current===null||current===script||current!==undefined&&digest(current)===previous.shell){
      if(install)next.shell=digest(script);
-     stage(shell,current,script);
+     stage(shell,current,install?script:null);
     }else next.shell=previous.shell;
    }
    if(install){
