@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
-const {plan,names,reasons}=require('./agent-advice.cjs');
+const {plan,handoff,names,reasons}=require('./agent-advice.cjs');
 const usage=`Pacer · Local budget checks
 
   pacer status [--json]
   pacer plan --provider Codex --workers 3 [--mode interactive|autonomous] [--json]
   pacer plan --provider Claude --model fable --locked
   pacer plan --available Codex,Claude --mode autonomous --workers 2
+  pacer team [--json]
+  pacer plan --member alice --provider Claude [--model fable] [--workers 2] [--json]
   pacer agents status
   pacer agents disconnect
 
@@ -15,7 +17,18 @@ const usage=`Pacer · Local budget checks
 Worker counts are recommendations for a new batch. Pacer never spawns agents,
 consumes a banked reset, or grants permission to use another account.
 No live provider requests. Open Pacer Preview to refresh the local report.
-Exit codes 0 result, 2 bad arguments, 3 no usable report. Hooks are advisory.`;
+
+Team mode: pacer team shows every member's numbers and when they were last updated.
+plan --member gives the usual advice about a teammate, unattended and locked to the
+provider, with their own preferences, plus handoff: true when their handoff setting
+accepts the answer. plan --json for your own plan also carries handoff.
+Numbers more than 15 minutes old by this computer's clock are stale: the advice is
+verify and handoff is false. Clocks on different computers can differ.
+Offline, team commands use the last team data seen, with its age.
+
+Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
+or token refused, 5 unknown team member, 6 team server unreachable (and nothing
+cached), 7 no team data yet. Hooks are advisory.`;
 const hostNames={codex:'Codex',claude:'Claude',antigravity:'Gemini'};
 function parse(args){
  const options={};const flags=new Set();
@@ -36,10 +49,14 @@ function parse(args){
   else if(arg==='--workers'&&/^(?:0|[1-9][0-9]?)$/.test(text)&&Number(text)<=64)options.workers=Number(text);
   else if(arg==='--model'&&text?.toLowerCase()==='fable')options.model='fable';
   else if(arg==='--host'&&Object.hasOwn(hostNames,text))options.host=text;
+  // Member names are case-insensitive; the server stores them in lowercase.
+  else if(arg==='--member'&&/^[a-z0-9_-]{1,64}$/i.test(text?.trim()??''))options.member=text.trim().toLowerCase();
   else throw Error('Unsupported argument or missing value. Run pacer --help.');
  }
  if(options.model&&options.provider&&options.provider!=='Claude')throw Error('Fable uses Claude.');
  if(options.locked&&!options.provider&&!options.model)throw Error('Choose a provider with --locked.');
+ if(options.member&&!options.provider&&!options.model)throw Error('Choose a provider with --member.');
+ if(options.member&&options.mode==='interactive')throw Error('Advice about a team member is always for unattended work.');
  return options;
 }
 function read(file){
@@ -79,8 +96,16 @@ function main(argv){
  if(cmd==='agents'&&args.length===1&&['status','disconnect'].includes(args[0])){
   return require('./agent-links.cjs').command(args[0]);
  }
+ if(cmd==='team'){
+  if(args.some(arg=>arg!=='--json')||args.length>1)throw Error('pacer team takes only --json.');
+  return require('./agent-team.cjs').teamCommand({json:args.length===1});
+ }
  if(!['plan','status','hook'].includes(cmd))throw Error('Run pacer --help to see commands.');
  const options=parse(args),now=Date.now();
+ if(options.member){
+  if(cmd!=='plan')throw Error('Use --member with pacer plan.');
+  return require('./agent-team.cjs').memberCommand(options);
+ }
  const file=process.env.PACER_STATUS_FILE||path.join(os.homedir(),'.pacer','agent-status.local.json');
  const report=read(file);
  if(cmd==='hook'){
@@ -91,7 +116,7 @@ function main(argv){
   return 0;
  }
  const answer=plan(report,options,now);
- if(options.json)console.log(JSON.stringify(answer));
+ if(options.json)console.log(JSON.stringify(cmd==='plan'?{...answer,handoff:handoff(report,options,now).handoff}:answer));
  else{
   for(const p of answer.providers)console.log(summary(p));
   if(cmd==='plan'||!answer.asOf)console.log(answer.action.toUpperCase()+' · '+answer.message+
@@ -100,10 +125,14 @@ function main(argv){
  }
  return answer.asOf?0:3;
 }
-if(require.main===module){
- try{process.exitCode=main(process.argv.slice(2))}
- catch(error){
-  if(process.argv[2]!=='hook'){console.error(error.message);process.exitCode=2}
- }
+// main returns an exit code, or a promise of one for team commands, which call the team server.
+function run(argv){
+ const failed=error=>{if(argv[0]!=='hook'){console.error(error.message);process.exitCode=2}};
+ try{
+  const code=main(argv);
+  if(typeof code?.then==='function')code.then(c=>{process.exitCode=c},failed);
+  else process.exitCode=code;
+ }catch(error){failed(error)}
 }
-module.exports={main,context,summary};
+if(require.main===module)run(process.argv.slice(2));
+module.exports={main,run,context,summary};

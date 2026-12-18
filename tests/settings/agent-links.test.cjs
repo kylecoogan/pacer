@@ -19,6 +19,17 @@ function homeFor(t,platform=process.platform){
  return {home,make,get,links,options,original,config};
 }
 const all=['codex','claude','antigravity','copilot'];
+// The command's files as the app ships them: agents/ and team/ under one folder.
+const commandFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs',
+ 'team/team.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
+function copyCommand(folder){
+ for(const name of commandFiles){
+  const target=path.join(folder,...name.split('/'));
+  fs.mkdirSync(path.dirname(target),{recursive:true});
+  fs.copyFileSync(path.resolve(__dirname,'../../build/app',name),target);
+ }
+ return path.join(folder,'agents','agent-cli.cjs');
+}
 test('install, repeat, direct hook invocation, selective removal and undo preserve existing instructions and settings',t=>{
  const {links,get,original,config,home}=homeFor(t);
  assert.deepEqual(links.detected(),all);
@@ -147,8 +158,7 @@ test('oversized and redirected guide files cannot create an installation that ca
 test('Windows launcher works with a Unicode home and can remove itself with a success status',{skip:process.platform!=='win32'},t=>{
  const {home,options}=homeFor(t);
  const folder=path.join(home,'Programs','Pacer Preview');fs.mkdirSync(folder,{recursive:true});
- for(const name of ['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'])fs.copyFileSync(path.resolve(__dirname,'../../build/app/agents',name),path.join(folder,name));
- const links=linker({...options,cli:path.join(folder,'agent-cli.cjs')});
+ const links=linker({...options,cli:copyCommand(folder)});
  links.configure(all,true);
  const run=args=>spawnSync('cmd.exe',['/d','/c','call',links.bin,...args],{encoding:'utf8',timeout:6000,cwd:home,
   env:{...process.env,USERPROFILE:home,HOME:home,PACER_STATUS_FILE:path.join(home,'nothing.json')}});
@@ -162,15 +172,14 @@ test('the installed command stays usable when the desktop app folder cannot be r
  const {home,options}=homeFor(t);
  const appDir=path.join(home,'Desktop app');
  fs.mkdirSync(appDir);
- for(const file of ['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'])fs.copyFileSync(path.resolve(__dirname,'../../build/app/agents',file),path.join(appDir,file));
- const links=linker({...options,node:path.join(appDir,'node.exe'),cli:path.join(appDir,'agent-cli.cjs')});
+ const links=linker({...options,node:path.join(appDir,'node.exe'),cli:copyCommand(appDir)});
  links.configure(['codex','claude'],true);
  fs.renameSync(appDir,path.join(home,'Unavailable'));
  const run=spawnSync('cmd.exe',['/d','/c','call',links.bin,'--help'],{cwd:home,
   env:{...process.env,USERPROFILE:home,HOME:home},encoding:'utf8',timeout:12000});
  assert.equal(run.status,0,run.stderr);assert.match(run.stdout,/pacer plan/);
  const hidden=path.join(home,'.pacer','cli');
- assert.deepEqual(fs.readdirSync(hidden).sort(),['agent-advice.cjs','agent-cli.cjs','agent-links.cjs']);
+ assert.deepEqual(fs.readdirSync(hidden,{recursive:true}).map(p=>p.replaceAll('\\','/')).filter(p=>p.includes('.')).sort(),[...commandFiles].sort());
  links.disconnect();
  assert.deepEqual(fs.readdirSync(hidden),[]);
 });

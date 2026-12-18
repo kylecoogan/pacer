@@ -20,8 +20,21 @@ function preferences(input={},providers=names){
   whenFast:choice(p.whenFast,['slow','pause','continue']),
   whenSpent:choice(p.whenSpent,['pause','solo']),
   allowSwitch:p.allowSwitch===true,
-  allowed:names.filter(n=>providers.includes(n)&&allowed.includes(n))
+  allowed:names.filter(n=>providers.includes(n)&&allowed.includes(n)),
+  handoff:choice(p.handoff,handoffSettings)
  };
+}
+// Which unattended answers mean a member takes handoffs. The first is the default.
+const handoffSettings=['proceed-or-slow','proceed','proceed-slow-or-solo'];
+const accepted={'proceed':['proceed'],'proceed-or-slow':['proceed','slow'],'proceed-slow-or-solo':['proceed','slow','solo']};
+// Handoff advice is always unattended and locked to one provider, so switch cannot occur.
+// No requested provider, pause, verify and a provider outside the allow-list all mean no.
+function handoff(report,options={},now=Date.now()){
+ const provider=options.model==='fable'?'Claude':names.includes(options.provider)?options.provider:null;
+ if(!provider)return {handoff:false,answer:null};
+ const answer=plan(report,{...options,provider,mode:'autonomous',locked:true},now);
+ const setting=preferences(report?.preferences).handoff;
+ return {handoff:accepted[setting].includes(answer.action),answer};
 }
 function windowReading(w,now){
  if(!w)return null;
@@ -115,4 +128,4 @@ function plan(report,options={},now=Date.now()){
  if(['spent','unscheduled'].includes(chosen.state)&&prefs.whenSpent==='solo')return finish('solo',why+'Work alone. Do not start another agent.');
  return finish('pause',why+'Keep progress and pause new heavy work. Recheck before resuming.');
 }
-module.exports={plan,preferences,names,ageLimit,reasons};
+module.exports={plan,handoff,handoffSettings,preferences,names,ageLimit,reasons};

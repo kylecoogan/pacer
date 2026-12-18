@@ -24,8 +24,14 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
  const win=platform==='win32';
  const root=path.join(home,'.pacer'),bin=path.join(home,'.local','bin',win?'pacer.cmd':'pacer');
  const manifest=path.join(root,'links.local.json'),backupDir=path.join(root,'backups');
- const cliFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
- const commandFile=path.join(root,'cli','agent-cli.cjs');
+ // On Windows the command runs from a copy in .pacer/cli that keeps the app's src/ layout, so agents/ and
+ // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
+ // removes those copies while they are still Pacer's own.
+ const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs',
+  'team/team.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
+ const legacyFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
+ const cliFile=name=>path.join(root,'cli',...name.split('/'));
+ const commandFile=cliFile('agents/agent-cli.cjs'),sourceRoot=path.dirname(path.dirname(cli));
  const limit=2*1024*1024;
  function safePath(file){
   const relative=path.relative(home,file);
@@ -158,32 +164,41 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   }
   return {installed:!!info.launcher&&info.launcher===digest(read(bin)),connected,changed};
  }
- function configure(selected,alerts=true,enabled=true){
+ // enabled links the agent profiles. The command is installed while agent access or team mode needs it.
+ // team defaults to the saved team-mode choice. keepCommand leaves an installed command exactly as it is.
+ function configure(selected,alerts=true,enabled=true,{team,keepCommand=false}={}){
   if(!Array.isArray(selected)||selected.some(k=>!Object.hasOwn(clients,k)))throw Error('Choose only supported local agents.');
   const saved=read(manifest),previous=parse(saved);
   if(saved&&previous.version!==1)throw Error('Unknown local agent installation. No profiles changed.');
-  if(!saved&&!enabled)return ()=>{};
-  const next={version:1,profiles:{}},staged=[],prior=read(bin);
+  const teamOn=team??previous.team===true,install=enabled||teamOn;
+  if(!saved&&!install)return ()=>{};
+  const next={version:1,agents:enabled,team:teamOn,profiles:{}},staged=[],prior=read(bin);
   const stage=(file,before,after)=>{
    if(after!==null&&Buffer.byteLength(after)>limit)throw Error('A profile would be too large to restore. Nothing was replaced.');
    if(before!==after)staged.push({file,before,after});
   };
-  if(win){
-   next.commands={};
-   for(const name of cliFiles){
-    const file=path.join(root,'cli',name),current=read(file);
-    if(current!==null&&digest(current)!==previous.commands?.[name])throw Error('An unrelated file already uses a Pacer CLI path.');
-    const body=enabled?io.readFileSync(path.join(path.dirname(cli),name),'utf8'):null;
-    if(enabled)next.commands[name]=digest(body);
-    stage(file,current,body);
-   }
-  }
   if(prior!==null&&digest(prior)!==previous.launcher)throw Error('Another program owns the Pacer command. Nothing was replaced.');
-  if(enabled){
-   const wrapper=commandLine();
-   next.launcher=digest(wrapper);
-   stage(bin,prior,wrapper);
-  }else stage(bin,prior,null);
+  const keepInstalled=keepCommand&&install&&prior!==null;
+  if(keepInstalled){
+   next.launcher=previous.launcher;
+   if(win)next.commands=previous.commands;
+  }else{
+   if(win){
+    next.commands={};
+    for(const name of new Set([...cliFiles,...legacyFiles])){
+     const file=cliFile(name),current=read(file),want=install&&cliFiles.includes(name);
+     if(current!==null&&digest(current)!==previous.commands?.[name])throw Error('An unrelated file already uses a Pacer CLI path.');
+     const body=want?io.readFileSync(path.join(sourceRoot,...name.split('/')),'utf8'):null;
+     if(want)next.commands[name]=digest(body);
+     stage(file,current,body);
+    }
+   }
+   if(install){
+    const wrapper=commandLine();
+    next.launcher=digest(wrapper);
+    stage(bin,prior,wrapper);
+   }else stage(bin,prior,null);
+  }
   for(const [key,paths] of Object.entries(clients)){
    const old=previous.profiles?.[key],want=enabled&&selected.includes(key);
    if(!want&&!old)continue;
@@ -236,7 +251,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
    const report=path.join(root,'agent-status.local.json');
    stage(report,read(report),null);
   }
-  stage(manifest,saved,enabled?JSON.stringify(next,null,2)+'\n':null);
+  stage(manifest,saved,install?JSON.stringify(next,null,2)+'\n':null);
   const done=[];
   function rollback(){
    const incomplete=[];
@@ -257,9 +272,19 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   try{
    for(const s of staged){write(s.file,s.after,s.before);done.push(s)}
   }catch(e){rollback();throw e}
+  // Remove the command's folders once they are empty. A folder with other files stays.
+  if(!install)for(const dir of ['agents','team'])try{io.rmdirSync(path.join(root,'cli',dir))}catch{}
   return rollback;
  }
- return {detected,configure,bin,status,installed:()=>{const info=parse(read(manifest));return !!info.launcher&&info.launcher===digest(read(bin))},disconnect:()=>configure([],false,false)};
+ // Turn team mode's need for the command on or off, keeping the agent profile links as they are.
+ function team(on){
+  const saved=read(manifest),previous=parse(saved),profiles=dict(previous.profiles)?previous.profiles:{};
+  const enabled=!!saved&&previous.agents!==false&&!!previous.launcher;
+  return configure(Object.keys(profiles),Object.values(profiles).some(p=>p?.group),enabled,{team:on});
+ }
+ return {detected,configure,team,bin,status,installed:()=>{const info=parse(read(manifest));return !!info.launcher&&info.launcher===digest(read(bin))},
+  // Team mode keeps the command after agent access is disconnected.
+  disconnect:()=>configure([],false,false,{keepCommand:true})};
 }
 function command(operation){
  const links=linker();
