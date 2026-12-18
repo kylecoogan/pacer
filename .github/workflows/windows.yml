@@ -28,3 +28,38 @@ jobs:
         run: npm test
       - name: Verify the Windows installer in a temporary folder
         run: npm run test:installer
+
+  app:
+    name: App on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Use the real app with a made-up account
+        run: npm run test:app
+      - name: Run the macOS tests
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: npm test
+      - name: Check the interface in hidden windows
+        if: ${{ !cancelled() }}
+        run: npm run test:desktop
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-${{ matrix.os }}
+          path: artifacts/app
+          if-no-files-found: ignore
+          retention-days: 7

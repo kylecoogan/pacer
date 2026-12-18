@@ -36,10 +36,13 @@ export function InlineSettings({page,accounts,onReturn}){
    return result;
   }
   request(preview?'preview':'init').then(initial=>{
-   if(!active){request('cancel').catch(()=>{});return}
-   setBoot({initial:{...initial,page:preview?'usage':page},call:preview?simulate:call});
+   if(active)setBoot({initial:{...initial,page:preview?'usage':page},call:preview?simulate:call});
   },()=>{if(active)setBoot(false)});
-  return()=>{active=false};
+  return()=>{
+   active=false;
+   // Leaving the dashboard removes this page without a click on Cancel.
+   if(!closed)request('cancel').catch(()=>{});
+  };
  },[page,attempt]);
  // Settings handles Escape once it is open. Before that, or after a failed start, go straight back.
  useEffect(()=>{

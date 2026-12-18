@@ -57,8 +57,9 @@ test('Claude uses only /usage and emits weekly, session and Fable with UTC reset
   const writes=[], f=fixture(terminal(usage,writes));
   const raw=await f.read('Claude');
   assert.deepEqual(writes,['/usage\r']);
-  assert.equal(f.calls[0].file,'/usr/bin/script');
-  assert.equal(f.calls[0].args[1],'/dev/null');
+  assert.equal(f.calls[0].file,'/bin/sh');
+  assert.match(f.calls[0].args[1],/cat; kill 0; \} \| \{ \/usr\/bin\/script -q \/dev\/null/);
+  assert.equal(f.calls[0].opts.detached,true,'The shell line stops its own group, which must not be Pacer’s');
   assert.doesNotMatch(JSON.stringify(raw),/PRIVATE|displayedReset/);
   assert.equal(raw.windows.length,3);
   const {model}=new Store({weekdayWeights:true}).update('Claude',raw,now);
