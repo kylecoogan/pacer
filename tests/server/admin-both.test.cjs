@@ -439,7 +439,7 @@ const CHANGES = {
 async function adminWithFault(command, name, service, kind) {
   const [method, route] = CHANGES[command][service];
   const proxy = await startFaultProxy((service === 'pacer' ? pacer : mail).url,
-    (m, path) => m === method && route.test(path) && kind);
+    (m, path) => m === method && route.test(path) && (typeof kind === 'function' ? kind() : kind));
   try {
     return await admin([command, name], service === 'pacer' ? { pacerUrl: proxy.url } : { mailUrl: proxy.url });
   } finally {
@@ -640,6 +640,74 @@ test('the help says remove deletes the Pacer snapshot', async () => {
   const result = await admin(['--help']);
   assert.equal(result.code, 0);
   assert.match(result.out, /remove <name>[^\n]*\n[^\n]*Pacer snapshot/);
+});
+
+test('an error that is not the service itself refusing is treated as a change that may have been made', async () => {
+  for (const kind of ['apply-408', 'apply-page']) {
+    const name = fresh();
+    const old = await addBoth(name);
+    const result = await adminWithFault('rotate', name, 'mail', kind);
+    assert.equal(result.code, 3, kind + ': ' + result.err);
+    assert.match(result.err, /may have made the change/, kind);
+    assert.doesNotMatch(result.err, /still works/, kind);
+    assert.ok(!(await mailTokenWorks(old.mail)), kind + ': the change was made');
+  }
+});
+
+test('a member who leaves agent-mail while the command runs is not said to be there still', async () => {
+  for (const command of ['rotate', 'revoke', 'remove']) {
+    const name = fresh();
+    await addBoth(name);
+    const leave = async () => { await call(mail.url, 'DELETE', '/v1/admin/members/' + name, MAIL_ADMIN); return false; };
+    const result = await adminWithFault(command, name, 'mail', leave);
+    assert.equal(result.code, command === 'remove' ? 0 : 3, command + ': ' + result.err);
+    assert.doesNotMatch(result.err, /still works|still a member/, command);
+    if (command !== 'remove') assert.match(result.err, new RegExp(name + ' is no longer a member of agent-mail'), command);
+    const again = await admin([command, name]);
+    assert.equal(again.code, command === 'remove' ? 1 : 0, command + ': ' + again.err);
+  }
+});
+
+test('rotate says so when someone else adds the member to agent-mail while it runs', async () => {
+  const name = fresh();
+  await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name });
+  const proxy = await startFaultProxy(mail.url, async (method, route) => {
+    if (method === 'POST' && route === '/v1/admin/members') await call(mail.url, 'POST', route, MAIL_ADMIN, { name });
+    return false;
+  });
+  let raced;
+  try {
+    raced = await admin(['rotate', name], { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(raced.code, 3, raced.err);
+  assert.match(raced.err, new RegExp(name + ' is already a member of agent-mail now'));
+  assert.doesNotMatch(raced.err, /still not a member/);
+});
+
+test('add does not claim nothing changed when a lost add could still arrive', async () => {
+  for (const service of ['pacer', 'mail']) {
+    const name = fresh();
+    const result = await adminWithFault('add', name, service, 'only-502');
+    assert.equal(result.code, 3, service + ': ' + result.err);
+    assert.doesNotMatch(result.err, /Nothing changed/, service);
+    assert.match(result.err, new RegExp('could still arrive.*node server/admin\\.cjs add ' + name, 's'), service);
+    assert.ok(!(await pacerMembers()).includes(name), service);
+    const again = await admin(['add', name]);
+    assert.equal(again.code, 0, service + ': ' + again.err);
+  }
+});
+
+test('a Pacer change that may have been made also says agent-mail was not touched', async () => {
+  for (const command of ['rotate', 'revoke', 'remove']) {
+    const name = fresh();
+    const old = await addBoth(name);
+    const result = await adminWithFault(command, name, 'pacer', 'drop');
+    assert.equal(result.code, 3, command + ': ' + result.err);
+    assert.match(result.err, /Nothing was changed in agent-mail/, command);
+    assert.ok(await mailTokenWorks(old.mail), command);
+  }
 });
 
 // Last, so it sees what every command above printed.

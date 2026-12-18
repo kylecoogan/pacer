@@ -137,17 +137,22 @@ function startAgentMail({ adminToken }) {
 // Tests use it to make a service fail after the command's first checks have passed. The faults:
 //   true or 'refuse'  answer 403 without forwarding it (a definite refusal)
 //   'apply-502'       forward it, then answer 502 (a gateway error after the change was made)
+//   'apply-408'       forward it, then answer 408 (a gateway that stopped waiting)
+//   'apply-page'      forward it, then answer 403 with an HTML page that is not the service's own refusal
+//   'only-502'        answer 502 without forwarding it
 //   'drop'            forward it, then close the connection instead of answering (a lost reply)
 //   'html'            forward it, then answer 200 with an HTML page instead of the service's reply
 //   { redirect: url } answer 307 to the same path at `url` without forwarding it
+// `fault` may be async, so a test can change the service just before the request reaches it.
 // `replies` holds the text of every reply the service gave.
 async function startFaultProxy(target, fault) {
   const replies = [];
   const server = http.createServer(async (req, res) => {
-    const kind = fault(req.method, new URL(req.url, 'http://127.0.0.1').pathname);
+    const kind = await fault(req.method, new URL(req.url, 'http://127.0.0.1').pathname);
     if (kind === true || kind === 'refuse') {
       return json(res, 403, { error: 'forbidden', message: 'Refused by the test proxy.' });
     }
+    if (kind === 'only-502') return json(res, 502, { error: 'bad_gateway', message: 'Bad gateway.' });
     if (kind && kind.redirect) {
       res.writeHead(307, { location: kind.redirect + req.url });
       return res.end();
@@ -162,8 +167,9 @@ async function startFaultProxy(target, fault) {
     replies.push(bytes.toString('utf8'));
     if (kind === 'drop') return res.destroy();
     if (kind === 'apply-502') return json(res, 502, { error: 'bad_gateway', message: 'Bad gateway.' });
-    if (kind === 'html') {
-      res.writeHead(200, { 'content-type': 'text/html' });
+    if (kind === 'apply-408') return json(res, 408, { error: 'timeout', message: 'Request timeout.' });
+    if (kind === 'html' || kind === 'apply-page') {
+      res.writeHead(kind === 'html' ? 200 : 403, { 'content-type': 'text/html' });
       return res.end('<!doctype html><title>Not the service</title>');
     }
     res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') || 'application/json' });

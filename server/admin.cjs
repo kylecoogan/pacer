@@ -37,9 +37,11 @@ const ANY_NAME = /^[a-z0-9_-]{1,64}$/;
 const suitsBoth = name => NEW_NAME.test(name) && !RESERVED.includes(name);
 
 class Stop extends Error {
-  constructor(code, message) {
+  // `status` is the HTTP status when a service itself refused.
+  constructor(code, message, status) {
     super(message);
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -57,8 +59,9 @@ const reason = (status, data) => {
 
 // One service's admin API. A call returns the reply's JSON, or throws:
 //   Stop (exit 1)  the service could not be reached for a read, refused, or a read got no usable JSON;
-//   Unsure         a change got no reply, a server error or no usable JSON, so it may have been made. A server
-//                  error can come from a gateway, or from the service after it stored the change.
+//   Unsure         a change got any other answer, or none, so it may have been made. Only a 4xx with the
+//                  service's own JSON error proves it was not: a 5xx, a 408 or a web page can come from a
+//                  gateway, and a 5xx also from the service after it stored the change.
 function service(label, urlKey, base, token) {
   return async function call(method, route, { body, ok = [200], valid = data => data !== null && typeof data === 'object' } = {}) {
     const changes = method !== 'GET';
@@ -82,11 +85,12 @@ function service(label, urlKey, base, token) {
       if (changes) throw new Unsure(what + ', and note it may have made the change.');
       throw new Stop(EXIT.refused, what + '.');
     }
-    if (changes && response.status >= 500) {
+    const refused = response.status >= 400 && response.status < 500 && response.status !== 408 && typeof data?.error === 'string';
+    if (changes && response.status >= 400 && !ok.includes(response.status) && !refused) {
       throw new Unsure(`${label} answered ${reason(response.status, data)}, so it may have made the change.`);
     }
     const success = response.status >= 200 && response.status < 300;
-    if (!ok.includes(response.status) && !success) throw new Stop(EXIT.refused, `${label} refused: ${reason(response.status, data)}.`);
+    if (!ok.includes(response.status) && !success) throw new Stop(EXIT.refused, `${label} refused: ${reason(response.status, data)}.`, response.status);
     // Any other success, or one without the expected JSON, is not this service's normal answer.
     if (!ok.includes(response.status) || !valid(data)) {
       const what = `${label} answered HTTP ${response.status} without the expected JSON; check ${urlKey}`;
@@ -116,8 +120,8 @@ function services(settings) {
     rotate: async name => (await pacerCall('POST', '/v1/members/' + at(name) + '/token', { valid: hasToken })).token,
     // Pacer keeps the member and their last snapshot.
     revoke: name => pacerCall('DELETE', '/v1/members/' + at(name) + '/token'),
-    remove: name => pacerCall('DELETE', '/v1/members/' + at(name)),
-    removeIfThere: name => pacerCall('DELETE', '/v1/members/' + at(name), { ok: [200, 404] }),
+    // Gives whether the member was there to remove.
+    remove: async name => !(await pacerCall('DELETE', '/v1/members/' + at(name), { ok: [200, 404] })).error,
   };
   const mail = {
     label: 'agent-mail',
@@ -131,8 +135,7 @@ function services(settings) {
     async revoke(name) {
       await mailCall('POST', '/v1/admin/members/' + at(name) + '/rotate', { valid: hasToken });
     },
-    remove: name => mailCall('DELETE', '/v1/admin/members/' + at(name)),
-    removeIfThere: name => mailCall('DELETE', '/v1/admin/members/' + at(name), { ok: [200, 404] }),
+    remove: async name => !(await mailCall('DELETE', '/v1/admin/members/' + at(name), { ok: [200, 404] })).error,
   };
   return { pacer, mail };
 }
@@ -161,12 +164,16 @@ async function add(name, both, print) {
     throw new Stop(EXIT.refused, `${name} is already a member of ${where.join(' and ')}. Nothing changed.${repair}`);
   }
   // Take the member out of the services that did, or may have, added them. A service that refused the
-  // add is left alone: the name there may be someone else's.
-  async function undo(error, from) {
+  // add is left alone: the name there may be someone else's. `unsure` is the service that may have added
+  // them: if it has no such member yet, its add could still arrive after this check.
+  async function undo(error, from, unsure) {
     const failed = [];
+    let late = '';
     for (const one of from) {
       try {
-        await one.removeIfThere(name);
+        if (!(await one.remove(name)) && one === unsure) {
+          late = ` ${one.label} does not have ${name}, but that add could still arrive.`;
+        }
       } catch {
         failed.push(one.label);
       }
@@ -175,18 +182,22 @@ async function add(name, both, print) {
       return new Stop(EXIT.differ, `${error.message} ${name} may still be a member of ${failed.join(' and ')}. ` +
         `To take them out, run: ${run('remove', name)}`);
     }
+    if (late) {
+      return new Stop(EXIT.differ, `${error.message}${late}${from.length > 1 ? ` ${name} is out of Pacer again.` : ''} ` +
+        `To try again, or to see if it arrived, run: ${run('add', name)}`);
+    }
     return new Stop(EXIT.refused, `${error.message} ${name} was taken out of ${from.map(one => one.label).join(' and ')} again. Nothing changed.`);
   }
   let pacerToken, mailToken;
   try {
     pacerToken = await pacer.add(name);
   } catch (error) {
-    throw error instanceof Unsure ? await undo(error, [pacer]) : nothingChanged(error);
+    throw error instanceof Unsure ? await undo(error, [pacer], pacer) : nothingChanged(error);
   }
   try {
     mailToken = await mail.add(name);
   } catch (error) {
-    throw await undo(error, error instanceof Unsure ? [mail, pacer] : [pacer]);
+    throw error instanceof Unsure ? await undo(error, [mail, pacer], mail) : await undo(error, [pacer]);
   }
   print(`Added ${name} to Pacer and agent-mail. Give ${name} these tokens; neither service can show them again.`);
   print(`Pacer token: ${pacerToken}`);
@@ -226,6 +237,9 @@ async function rotate(name, both, print) {
     if (error instanceof Unsure) {
       mailState = readmit ? `agent-mail may have added ${name}, with a token that is lost.`
         : `agent-mail may have replaced ${name}'s token, so the old agent-mail token may no longer work.`;
+    } else if (error.status === (readmit ? 409 : 404)) {
+      // Someone else changed agent-mail after this command read its members.
+      mailState = `${name} is ${readmit ? 'already a member of agent-mail now' : 'no longer a member of agent-mail'}.`;
     } else {
       mailState = readmit ? `${name} is still not a member of agent-mail.` : `${name}'s agent-mail token was not changed, so it still works unless it was revoked before.`;
     }
@@ -242,25 +256,20 @@ async function rotate(name, both, print) {
 // If a step fails or its reply is lost, running the command again finishes. A step that is not needed gives
 // `already` when an earlier run may have done it: a failure then still leaves the services different.
 async function finish(name, verb, steps) {
-  const [first, second] = steps.filter(step => step.needed);
-  if (!first) return false;
-  const again = ` To finish, run: ${run(verb, name)}`;
-  try {
-    await first.run();
-  } catch (error) {
-    if (error instanceof Unsure) throw new Stop(EXIT.differ, error.message + again);
-    const already = steps.find(step => !step.needed && step.already)?.already;
-    if (already) throw new Stop(EXIT.differ, `${error.message} ${already} ${first.left}${again}`);
-    throw nothingChanged(error);
-  }
-  if (second) {
+  const known = steps.filter(step => !step.needed && step.already).map(step => step.already);
+  const todo = steps.filter(step => step.needed);
+  for (const [at, step] of todo.entries()) {
     try {
-      await second.run();
+      await step.run();
+      known.push(step.done);
     } catch (error) {
-      throw new Stop(EXIT.differ, `${error.message} ${first.done} ${error instanceof Unsure ? second.unsure : second.left}${again}`);
+      const unsure = error instanceof Unsure;
+      if (!unsure && !known.length) throw nothingChanged(error);
+      const state = unsure ? step.unsure : error.status === 404 ? `${name} is no longer a member of ${step.label}.` : step.left;
+      const untouched = todo.slice(at + 1).map(next => `Nothing was changed in ${next.label}.`);
+      throw new Stop(EXIT.differ, [error.message, ...known, state, ...untouched, `To finish, run: ${run(verb, name)}`].join(' '));
     }
   }
-  return true;
 }
 
 function unknown(name, inPacer, inMail) {
@@ -275,9 +284,9 @@ async function revoke(name, both, print) {
   unknown(name, inPacer, inMail);
   const hadToken = inPacer.has(name) && inPacer.get(name).hasToken;
   await finish(name, 'revoke', [
-    { needed: hadToken, run: () => pacer.revoke(name),
+    { label: pacer.label, needed: hadToken, run: () => pacer.revoke(name), unsure: `${name}'s Pacer token may still work.`,
       done: `${name}'s Pacer token no longer works.`, already: inPacer.has(name) && `${name} has no Pacer token.` },
-    { needed: inMail.has(name), run: () => mail.revoke(name),
+    { label: mail.label, needed: inMail.has(name), run: () => mail.revoke(name),
       left: `${name}'s agent-mail token was not changed, so it still works unless it was revoked before.`,
       unsure: `${name}'s agent-mail token may still work.` },
   ]);
@@ -293,9 +302,9 @@ async function remove(name, both, print) {
   const { inPacer, inMail } = await survey(both);
   unknown(name, inPacer, inMail);
   await finish(name, 'remove', [
-    { needed: inPacer.has(name), run: () => pacer.remove(name),
+    { label: pacer.label, needed: inPacer.has(name), run: () => pacer.remove(name), unsure: `${name} may still be a member of Pacer.`,
       done: `${name} was removed from Pacer.`, already: `${name} is not a member of Pacer.`, left: `${name} is still a member of Pacer.` },
-    { needed: inMail.has(name), run: () => mail.remove(name), already: `${name} is not a member of agent-mail.`,
+    { label: mail.label, needed: inMail.has(name), run: () => mail.remove(name), already: `${name} is not a member of agent-mail.`,
       left: `${name} is still a member of agent-mail.`, unsure: `${name} may still be a member of agent-mail.` },
   ]);
   print(`Removed ${name} from Pacer and agent-mail; their tokens no longer work.`);
