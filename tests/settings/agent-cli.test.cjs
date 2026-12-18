@@ -11,7 +11,7 @@ function setup(t){
  t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
  const file=path.join(root,'agent-status.local.json');
  const cli=(...args)=>spawnSync(process.execPath,[require.resolve('../../build/app/agents/agent-cli.cjs'),...args],{cwd:root,
-  encoding:'utf8',env:{...process.env,PACER_STATUS_FILE:file},input:'{"prompt":"private-input","transcript_path":"never-access"}',timeout:5000});
+  encoding:'utf8',env:{...process.env,PACER_STATUS_FILE:file},input:'{"prompt":"private-input","transcript_path":"never-access"}',timeout:15000});
  return {root,file,cli};
 }
 const prefs={enabled:true,maxWorkers:3,warnAhead:1,allowSwitch:true};

@@ -41,10 +41,29 @@ function handoff(report,options={},now=Date.now()){
  const setting=preferences(report?.preferences).handoff;
  return {handoff:handoffOptions[setting].accepts.includes(answer.action),answer};
 }
+// A limit at 0 stays at 0 until its reset, so its age does not matter. Any other value counts for 15 minutes.
+const past=(t,now)=>Number.isSafeInteger(t)&&t<=now;
+const empty=(left,observedAt,resetAt,now)=>left===0&&past(observedAt,now)&&future(resetAt,now);
 function windowReading(w,now){
  if(!w)return null;
- const ok=valid(w.left,0,100)&&fresh(w.observedAt,now)&&future(w.resetAt,now);
+ const ok=valid(w.left,0,100)&&future(w.resetAt,now)&&(fresh(w.observedAt,now)||empty(w.left,w.observedAt,w.resetAt,now));
  return {left:ok?round(w.left):null,resetAt:iso(w.resetAt),asOf:iso(w.observedAt)};
+}
+const age=(t,now)=>Math.round((now-t)/1000);
+// The latest numbers Pacer has for a provider, with their age. Plans never count them as capacity. A window that
+// has ended is left out, because its numbers say nothing about the new one.
+function lastKnown(row,now){
+ const last=row?.last??row;
+ const week=valid(last?.weekLeft,0,100)&&past(last.observedAt,now)&&future(last.resetAt,now);
+ const day=week&&valid(last.budget,0,100)&&valid(last.todayLeft,-100,last.budget)&&future(last.dayEnds,now);
+ const limit=w=>w&&valid(w.left,0,100)&&past(w.observedAt,now)&&future(w.resetAt,now)?
+  {left:round(w.left),asOf:iso(w.observedAt),ageSeconds:age(w.observedAt,now),resetAt:iso(w.resetAt)}:null;
+ const session=limit(row?.session),fable=row?.name==='Claude'?limit(row.fable):null;
+ if(!week&&!session&&!fable)return null;
+ return {asOf:week?iso(last.observedAt):null,ageSeconds:week?age(last.observedAt,now):null,
+  weekLeft:week?round(last.weekLeft):null,resetAt:week?iso(last.resetAt):null,
+  todayLeft:day?round(last.todayLeft):null,budget:day?round(last.budget):null,
+  aheadBy:week&&valid(last.delta,-100,100)?round(last.delta):null,session,fable};
 }
 function evaluate(row,prefs,now,fable){
  const recent=fresh(row.observedAt,now)&&row.state==='ready';
@@ -58,10 +77,20 @@ function evaluate(row,prefs,now,fable){
   fable:recent&&row.name==='Claude'?windowReading(row.fable,now):null,
   banked:week&&Number.isSafeInteger(row.banked?.remaining)&&row.banked.remaining>=0&&fresh(row.banked.observedAt,now)&&
    (row.banked.expiresAt==null||row.banked.expiresAt>now)?row.banked.remaining:null};
- const answer=(state,reasons,recheck=null)=>({...base,state,reasons,recheckAt:iso(recheck)});
+ const attempt=row.attempt&&typeof row.attempt==='object'?{at:iso(row.attempt.at),state:String(row.attempt.state),
+  reason:typeof row.attempt.reason==='string'?row.attempt.reason:null}:null;
+ const answer=(state,reasons,recheck=null)=>({...base,state,reasons,recheckAt:iso(recheck),
+  old:state==='unknown',lastKnown:state==='unknown'?lastKnown(row,now):null,lastAttempt:attempt});
  const unknown=reason=>answer('unknown',[reason]);
+ const last=row.last??row,used=w=>!!w&&empty(w.left,w.observedAt,w.resetAt,now);
  if(row.state==='signin')return unknown('sign-in');
- if(!week)return unknown(Number.isSafeInteger(row.resetAt)&&row.resetAt<=now?'reset-pending':row.state==='signin'?'sign-in':!recent?'no-current-reading':'week-unknown');
+ // Without a current weekly reading, a limit last seen at 0 still blocks until its reset.
+ if(!week){
+  const caps=[['weekly-limit',empty(last.weekLeft,last.observedAt,last.resetAt,now),last.resetAt],
+   ['five-hour-limit',used(row.session),row.session?.resetAt],['fable-limit',fable&&used(row.fable),row.fable?.resetAt]].filter(c=>c[1]);
+  if(caps.length)return {...answer('limited',caps.map(c=>c[0]),Math.max(...caps.map(c=>c[2]))),old:true,lastKnown:lastKnown(row,now)};
+ }
+ if(!week)return unknown(Number.isSafeInteger(row.resetAt)&&row.resetAt<=now?'reset-pending':!recent?'no-current-reading':'week-unknown');
  const caps=[],until=[];
  if(row.weekLeft===0){caps.push('weekly-limit');until.push(row.resetAt)}
  if(base.session?.left===0){caps.push('five-hour-limit');until.push(row.session.resetAt)}
@@ -91,18 +120,33 @@ const reasons={
  'sign-in':'sign-in required','fable-unverified':'no current Fable reading',
  'five-hour-unverified':'no current five-hour reading','budget-unknown':'today’s starting balance is unknown',
  'pace-unknown':'the weekly pace is unconfirmed','excluded':'this provider is outside your allowed list',
- 'not-tracked':'this provider is not being tracked','no-report':'open Pacer to update usage'
+ 'not-tracked':'this provider is not being tracked','no-report':'no current usage report'
 };
+// What agents read when there is no current reading. It never sends them to the user, except for an expired sign-in.
+const signIn={Codex:'sign in to Codex again by running codex login',Claude:'sign in to Claude Code again by running /login in it',
+ Gemini:'sign in to Antigravity again by running agy login'};
+const howOld=seconds=>seconds<60?'under 1 min':seconds<7200?Math.floor(seconds/60)+' min':Math.floor(seconds/3600)+' h';
+function oldNumbers(known){
+ if(!known)return 'Pacer has no earlier numbers. ';
+ const parts=[known.weekLeft===null?null:known.weekLeft+'% of the week left ('+howOld(known.ageSeconds)+' old)',
+  known.todayLeft===null?null:known.todayLeft+'% left of today’s budget',
+  known.session&&'five-hour limit '+known.session.left+'% left ('+howOld(known.session.ageSeconds)+' old)',
+  known.fable&&'Fable limit '+known.fable.left+'% left ('+howOld(known.fable.ageSeconds)+' old)'].filter(Boolean);
+ const zero=known.weekLeft===0||known.session?.left===0||known.fable?.left===0;
+ return 'Last known numbers, not current: '+parts.join(', ')+'. '+(zero?'A limit at 0% stays used up until it resets. ':'');
+}
+const carryOn='Check again in a minute. Until then, keep new work small and say how old the numbers are. Do not ask the user to update Pacer.';
 function plan(report,options={},now=Date.now()){
  const scope=options.model==='fable',mode=options.mode==='autonomous'?'autonomous':'interactive';
  const requested=scope?'Claude':names.includes(options.provider)?options.provider:null;
  const lock=scope||options.locked===true;
  const available=Array.isArray(options.available)?options.available:names;
- const usable=report?.version===1&&fresh(report.updatedAt,now)&&Array.isArray(report.accounts)&&
+ const readable=report?.version===1&&Array.isArray(report.accounts)&&
   report.accounts.length>0&&report.accounts.length<=names.length&&report.accounts.every(a=>names.includes(a?.name))&&
   new Set(report.accounts.map(a=>a.name)).size===report.accounts.length;
+ const usable=readable&&fresh(report.updatedAt,now);
  const rows=usable?report.accounts:[];
- const prefs=preferences(report?.preferences,rows.map(a=>a.name));
+ const prefs=preferences(report?.preferences,readable?report.accounts.map(a=>a.name):[]);
  const workers=Math.min(within(options.workers,0,64,1),prefs.maxWorkers);
  const providers=rows.map(row=>evaluate(row,prefs,now,scope&&row.name==='Claude'));
  const eligible=n=>prefs.allowed.includes(n)&&available.includes(n)&&(!lock||n===requested);
@@ -112,15 +156,25 @@ function plan(report,options={},now=Date.now()){
  const alternatives=candidates.filter(a=>a!==chosen).map(a=>a.name);
  const result={version:1,mode,requested,asOf:usable?iso(report.updatedAt):null,providers,
   alternatives,provider:chosen?.name??requested,action:'verify',workers:0,recheckAt:chosen?.recheckAt??null,
-  reason:'no-report',message:'Open Pacer for a current reading before planning a batch.'};
- const finish=(action,message,count=0,reason=chosen?.reasons[0]??null)=>({...result,action,message,workers:count,reason});
- if(!usable)return result;
- if(!chosen)return finish('verify','Check the enabled providers in Pacer before delegating.',0,'not-tracked');
+  reason:'no-report',message:'',old:true,lastKnown:null,
+  problem:typeof options.problem==='string'?options.problem:readable?'report-old':report?'report-unreadable':'report-missing'};
+ const finish=(action,message,count=0,reason=chosen?.reasons[0]??null)=>({...result,action,message,workers:count,reason,
+  old:chosen?.old??false,lastKnown:chosen?.lastKnown??null,
+  problem:chosen?.reasons?.[0]==='sign-in'?'sign-in':chosen?.old?chosen.lastAttempt?.reason??(chosen.state==='unknown'?chosen.reasons[0]:'reading-old'):null});
+ if(!usable){
+  // Show old numbers only for a provider this task may use.
+  const row=readable&&report.accounts.find(a=>requested?a.name===requested&&eligible(a.name):eligible(a.name));
+  const known=row?lastKnown(row,now):null;
+  return {...result,lastKnown:known,message:(row?row.name+' — ':'')+'no current usage report. '+oldNumbers(known)+carryOn};
+ }
+ if(!chosen)return finish('verify','Pacer does not track this provider. Decide without its numbers and keep new work small.',0,'not-tracked');
  if(!eligible(chosen.name))return finish('verify','Use only providers allowed for this task and in Pacer.',0,'excluded');
  const outside=chosen.reasons[0]==='daily-budget'&&chosen.budget===0&&chosen.todayLeft<0;
  const why=chosen.name+' — '+(outside?Math.abs(chosen.todayLeft)+'% of the week used outside the daily plan':reasons[chosen.reasons[0]]||'within plan')+'. ';
  if(chosen.state==='ready')return finish('proceed',why+'Recheck before the next batch.',workers);
- if(chosen.state==='unknown')return finish('verify',why+'Check Pacer before adding work.');
+ if(chosen.reasons[0]==='sign-in')return finish('verify',chosen.name+' — the sign-in has expired. Ask the user to '+signIn[chosen.name]+
+  '. Pacer then reads usage again by itself. '+oldNumbers(chosen.lastKnown)+'Until then, keep new work small and say how old the numbers are.');
+ if(chosen.state==='unknown')return finish('verify',why+oldNumbers(chosen.lastKnown)+carryOn);
  if(mode==='interactive'){
   const alt=alternatives.length?' or use '+alternatives.join(' or '):'';
   return finish('ask',why+'Ask whether to '+(chosen.state==='fast'?'slow down':'defer heavy work')+alt+'. Let the user decide.');

@@ -51,6 +51,10 @@ function describe(entry,now){
 function advise(m,options,source){
  const result=handoff(m.report,options,m.at);
  let answer=result.answer;
+ // plan's own words for a missing reading or an expired sign-in speak about the caller's own Pacer.
+ if(answer.reason==='no-report')answer={...answer,message:m.name+'’s snapshot has no usable report. Check with them before handing off.'};
+ else if(answer.providers.find(p=>p.name===answer.provider)?.state==='unknown'&&answer.reason!=='excluded')
+  answer={...answer,message:m.name+'’s '+answer.provider+' numbers are not current: '+reasons[answer.reason]+'. Check with them before handing off.'};
  if(m.stale)answer={...answer,action:'verify',workers:0,recheckAt:null,reason:'stale-data',
   message:m.age<0?m.name+'’s clock is '+Math.ceil(-m.age/60000)+' min ahead of this computer’s, more than the 5 minutes allowed, so their numbers cannot be dated. Check with them before handing off.':
    m.name+'’s numbers were last updated '+ago(m.age)+'. Check with them before handing off.'};
@@ -155,9 +159,8 @@ async function suggestCommand(options,{home}={}){
     const row=a.providers.find(p=>p.name===a.provider);
     suggested.push({...base,action:a.action,aheadBy:row?.aheadBy??null,weekLeft:row?.weekLeft??null,todayLeft:row?.todayLeft??null,budget:row?.budget??null,setting});
    }else{
-    // plan's own no-report and allow-list messages speak to the caller about their own Pacer.
-    const message=a.reason==='no-report'?m.name+'’s snapshot has no usable report. Check with them before handing off.':
-     a.reason==='excluded'?a.provider+' is outside '+m.name+'’s allowed providers.':
+    // plan's own allow-list messages speak to the caller about their own Pacer.
+    const message=a.reason==='excluded'?a.provider+' is outside '+m.name+'’s allowed providers.':
      a.reason==='not-tracked'?m.name+'’s Pacer has no '+a.provider+' data.':a.message;
     ineligible.push({...base,reason:why(a),action:a.action,detail:a.reason,setting,message});
    }

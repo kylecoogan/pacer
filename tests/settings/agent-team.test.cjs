@@ -125,6 +125,17 @@ test('pacer suggest ranks teammates who take handoffs by how far behind their ow
   assert.match(help,new RegExp('(^|[^\\w-])'+key+'([^\\w-]|$)','m'),'pacer --help lists '+key);
 });
 
+test('a teammate’s expired sign-in or missing reading is described as theirs and never asks the user to act',{skip:!windows},async t=>{
+ const {server,alice}=await seededTeam(t),now=Date.now();
+ await send(server,'pia',await addMember(server,'pia'),report(now,{claude:{state:'signin'}}));
+ await send(server,'quin',await addMember(server,'quin'),report(now,{claude:{state:'offline'}}));
+ const home=tempHome(t);join(home,server,alice);
+ const plans=['pia','quin'].map(name=>pacer(home,'plan','--member',name,'--provider','Claude','--json').json());
+ assert.deepEqual(plans.map(p=>[p.action,p.reason,p.handoff]),[['verify','sign-in',false],['verify','no-current-reading',false]]);
+ assert.match(plans[0].message,/^pia’s Claude numbers are not current: sign-in required/);
+ for(const {message} of [...plans,...pacer(home,'suggest','--provider','Claude','--json').json().ineligible])assert.doesNotMatch(message,/the user|check again/i);
+});
+
 test('a member whose snapshot has no usable report has no known handoff setting',{skip:!windows},async t=>{
  const {server,alice}=await seededTeam(t),now=Date.now();
  const newer=buildSnapshot({report:report(now),history:[]});

@@ -17,7 +17,7 @@ function instructions(platform){
  return [start,'## Local Pacer',
  'Before drafting a spec, making a substantial plan, starting a large batch, or delegating to local agents, run pacer plan --json with --provider Codex, Claude, or Gemini for the intended provider and --workers N for the proposed new workers. '+loc,
  'Add --locked for a named provider or model, --model fable for Fable, and --available with comma-separated approved providers when the task restricts choices. During interactive work, flag fast usage once and let the user decide whether to slow down, defer, or switch.',
- 'Only for explicitly unattended work, add --mode autonomous. Follow the returned advice for new work and recheck between batches or after a reset. A pause preserves progress. Missing data grants no extra capacity. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
+ 'Only for explicitly unattended work, add --mode autonomous. Follow the returned advice for new work and recheck between batches or after a reset. A pause preserves progress. Old or missing data grants no extra capacity. Never ask the user to open Pacer or to refresh a reading: pacer plan already asks the app for a new one. If it still answers verify, check again in about a minute. If that fails too, continue with the last known numbers it gives, say how old they are, and keep new work small. Ask the user to sign in again only when the reason is sign-in. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
  end].join('\n');
 }
 function linker({home=os.homedir(),platform=process.platform,node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),io=fs}={}){
@@ -29,7 +29,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
  // On Windows the command runs from a copy in .pacer/cli that keeps the app's src/ layout, so agents/ and
  // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
  // removes those copies while they are still Pacer's own.
- const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs',
+ const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs','agents/refresh-request.cjs',
   'team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
  const legacyFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
  const cliFile=name=>path.join(root,'cli',...name.split('/'));

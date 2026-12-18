@@ -144,11 +144,11 @@ test('after a restart, a session limit at 0 still holds for the team snapshot, w
   const team=snapshot({report:after.full(s,dashboard,later)}).data.report;
   assert.equal(team.accounts.find(a=>a.name==='Claude').session.left,0,JSON.stringify(agents));
   assert.ok(['verify','pause'].includes(plan(team,options,later).action));
-  // The saved memory is small and holds only limits.
+  // The saved memory is small and holds only limits and the last reading.
   const saved=fs.readFileSync(limitFile,'utf8');
   assert.ok(Buffer.byteLength(saved)<=32768);
   assert.deepEqual(Object.keys(JSON.parse(saved)),['version','accounts']);
-  assert.ok(JSON.parse(saved).accounts.every(a=>Object.keys(a).every(k=>['name','session','fable'].includes(k))));
+  assert.ok(JSON.parse(saved).accounts.every(a=>Object.keys(a).every(k=>['name','session','fable','last'].includes(k))));
  }
 });
 
