@@ -293,7 +293,14 @@ async function welcome(){
   if(method==='detect')return answers[name];
   if(method==='connect'){await pause(90);return 'connected'}
   if(method==='login')return true;
+  if(method==='decisions'){
+   if(name.action==='remove')decided=decided.filter(d=>d.id!==name.id);
+   if(name.action==='change')decided=decided.map(d=>d.id===name.id?{...d,...name.patch}:d);
+   return {decisions:decided,problem:null};
+  }
  });
+ let decided=['Do more this week','Always keep two agents'].map((text,i)=>({id:'0000000'+i,text,provider:i?null:'Claude',model:null,ends:i?'never':'reset',endsAt:null,
+  active:true,covers:i?'every provider':'Claude',until:i?'until the user changes it':'until Thu, 3:00 PM',saved:'Mon, 9:00 AM',savedBy:i?'codex':'claude'}));
  const create=async(width,height)=>{
   const ui=makeWindow('setup-preload.cjs',width,height);
   await ui.w.loadFile(path.join(root,'setup.html'));
@@ -355,6 +362,23 @@ async function welcome(){
  assert.match(await js('document.getElementById("advice").innerText'),/switch|use Claude/i);
  await click('#allow-switch');
  assert.match(await js('document.getElementById("advice").innerText'),/pause/i);
+ await until('document.querySelectorAll("#decisions li").length===2','Saved decisions must be listed');
+ assert.match(await js('document.getElementById("decisions").innerText'),/Do more this week\s+Claude · until Thu, 3:00 PM · saved Mon, 9:00 AM by claude/);
+ await js('document.getElementById("decisions").scrollIntoView()');await capture('decisions');
+ await click('[aria-label="Edit “Do more this week”"]');
+ await type(js,'#decision-text','Do a little more');await edit(js,'#decision-ends','never');
+ await js('document.getElementById("decisions").scrollIntoView({block:"end"})');await capture('decision-edit');
+ await js('document.getElementById("decision-text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}))');
+ await until('!document.getElementById("decision-text")','Saving a decision must close its editor');
+ assert.deepEqual(actions.findLast(a=>a[0]==='decisions')[1],{action:'change',id:'00000000',patch:{text:'Do a little more',ends:'never'}});
+ await click('[aria-label="Edit “Do a little more”"]');
+ await js('document.getElementById("decision-text").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');await pause(60);
+ assert.ok(!actions.some(a=>a[0]==='cancel'),'Escape in a decision must not leave settings');
+ await click('[aria-label="Delete “Do a little more”"]');
+ assert.equal(await js('document.querySelectorAll("#decisions li").length'),2,'Deleting asks once more');
+ await click('[aria-label="Confirm deleting “Do a little more”"]');
+ await until('document.querySelectorAll("#decisions li").length===1','The decision must be gone');
+ assert.equal(saves.length,0,'Decisions are saved apart from the settings');
  await capture('agents');
  await click('#usage-page');
  locked=true;await click('#save');

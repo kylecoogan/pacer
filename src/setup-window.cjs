@@ -3,7 +3,7 @@ const {BrowserWindow,ipcMain,shell,screen}=require('electron');
 const path=require('path'),{pathToFileURL}=require('url');
 const Setup=require('./settings/setup.cjs');
 const help={Gemini:'https://antigravity.google/docs/getting-started/?tab=cli',Codex:'https://developers.openai.com/codex/cli/',Claude:'https://code.claude.com/docs/en/quickstart'};
-module.exports=function createSetup({getSettings,apply,check,hotkeys,resumeKeys,dashboard=()=>null}){
+module.exports=function createSetup({getSettings,apply,check,hotkeys,resumeKeys,decisions,dashboard=()=>null}){
  let win,resolve,waiting,page,saving=false,inline=null;
  const dashboardURL=pathToFileURL(path.join(__dirname,'fullscreen.html')).href;
  function release(){
@@ -57,6 +57,10 @@ module.exports=function createSetup({getSettings,apply,check,hotkeys,resumeKeys,
    finally{saving=false}
   }
   if(method==='cancel'){win.close();return;}
+  if(method==='decisions'){
+   if(!decisions)throw Error('Saved decisions are not available.');
+   return decisions(value);
+  }
   if(!Setup.names.includes(value))throw Error('Unknown provider');
   if(method==='login'&&value==='Gemini')return require('./providers/gemini.cjs').login();
   if(method==='help')return shell.openExternal(help[value]);

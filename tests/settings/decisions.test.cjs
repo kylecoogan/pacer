@@ -4,6 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawn,spawnSync}=require('node:child_process');
 const {decisions}=require('../../build/app/agents/decisions.cjs');
+const {settingsRequest}=require('../../build/app/agents/decision-command.cjs');
 const {preferences}=require('../../build/app/agents/agent-advice.cjs');
 const cli=require.resolve('../../build/app/agents/agent-cli.cjs');
 const hour=3600000,day=24*hour,start=Date.parse('2027-05-03T16:00Z');
@@ -65,9 +66,10 @@ test('wrong scopes, options and ends are refused with a reason and save nothing'
 test('a change keeps what it does not name, and removing one leaves the others',t=>{
  const store=decisions(folder(t)),d=store.save({text:'Do more',agent:'claude',provider:'Claude',option:'more'},at()),other=store.save({text:'b',agent:'codex'},at());
  const changed=store.change(d.id,{text:'Do a bit more'},at(start+hour));
- assert.deepEqual([changed.text,changed.provider,changed.option,changed.savedAt,changed.endsAt,changed.agent],['Do a bit more','Claude','more',start,d.endsAt,'claude']);
+ assert.deepEqual([changed.text,changed.provider,changed.option,changed.savedAt,changed.endsAt,changed.agent],['Do a bit more','Claude',null,start,d.endsAt,'claude'],'new words drop the option');
+ assert.equal(store.change(d.id,{text:'Do more',option:'more'},at(start+hour)).option,'more');
  const moved=store.change(d.id,{model:'fable'},at(start+hour));
- assert.deepEqual([moved.provider,moved.model,moved.endsAt],['Claude','fable',start+70*hour]);
+ assert.deepEqual([moved.provider,moved.model,moved.option,moved.endsAt],['Claude','fable','more',start+70*hour]);
  assert.equal(store.change(d.id,{ends:'never'},at()).endsAt,null);
  store.remove(d.id);
  assert.deepEqual(store.list(at()).decisions.map(x=>x.id),[other.id]);
@@ -123,4 +125,20 @@ test('agents that save at the same moment lose nothing',async t=>{
  const {decisions:found,damaged}=JSON.parse(c.run(['decision','list','--json']));
  assert.deepEqual(found.map(d=>d.text).sort(),[...texts].sort());assert.deepEqual(damaged,[]);
  assert.ok(fs.readdirSync(path.join(c.home,'.pacer','decisions')).every(f=>f.endsWith('.json')));
+});
+test('edits and deletions in settings count at the next check, and a problem is told',t=>{
+ const c=command(t),dir=path.join(c.home,'.pacer'),ask=request=>settingsRequest(dir,()=>report(Date.now()),request);
+ const plan=()=>JSON.parse(c.run(['plan','--no-wait','--json','--provider','Claude'])).decisions.map(d=>d.text);
+ for(const text of ['first','second'])c.run(['decision','save',text,'--agent','codex','--provider','Claude']);
+ const listed=ask({action:'list'}).decisions;
+ assert.deepEqual(listed.map(d=>[d.text,d.savedBy,d.covers,d.active]).sort(),[['first','codex','Claude',true],['second','codex','Claude',true]]);
+ const [a,b]=['first','second'].map(text=>listed.find(d=>d.text===text).id);
+ const changed=ask({action:'change',id:a,patch:{text:'edited',ends:'never',agent:'other',project:'/'}}).decisions.find(d=>d.id===a);
+ assert.deepEqual([changed.text,changed.ends,changed.savedBy,changed.project],['edited','never','codex',null]);
+ assert.deepEqual(ask({action:'remove',id:b}).decisions.map(d=>d.id),[a]);
+ assert.deepEqual(plan(),['edited']);
+ ask({action:'change',id:a,patch:{provider:'Codex',model:null,limit:null}});assert.deepEqual(plan(),[]);
+ assert.match(ask({action:'change',id:a,patch:{text:' '}}).error,/plain words/);assert.match(ask({action:'remove',id:b}).error,/no saved decision/);
+ assert.ok(ask({action:'other'}).error);assert.equal(ask({action:'list'}).error,undefined);
+ fs.writeFileSync(path.join(dir,'decisions','bad.json'),'{');assert.match(ask({action:'list'}).problem,/bad\.json/);
 });

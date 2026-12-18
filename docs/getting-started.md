@@ -117,7 +117,7 @@ Advice about your own plan (`pacer plan` without `--member`) reads the local rep
 
 ## Saved decisions
 
-Agents save your usage decisions for you. You can also use the command yourself:
+Agents save your usage decisions for you. To see, edit or delete them, open **Settings**, then **Local agents**. Each one shows which agent saved it. You can also use the command yourself:
 
 ```
 pacer decision save "Do more this week" --agent me --provider Claude --option more

@@ -309,3 +309,11 @@ code{font-size:.94em;overflow-wrap:anywhere}
  .switch input:checked+span{forced-color-adjust:none;background:Highlight}
  .switch input:checked+span:before{background:HighlightText}
 }
+.decisions ul{list-style:none;padding:0;margin:12px 0 0}
+.decisions li{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--line)}
+.decisions li>div:first-child{min-width:0;overflow-wrap:anywhere}
+.decisions li strong{font-weight:600}
+.decisions li small{display:block;color:var(--mut);margin-top:3px}
+.decisions .connect-actions{flex-shrink:0}
+.decision-editor{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%}
+.decision-editor .choice:first-child,.decision-editor .connect-actions{grid-column:1/-1}

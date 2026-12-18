@@ -160,7 +160,7 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
      <Distribution weights={schedule.weekdayWeights} update={weekdayWeights=>revise({weekdayWeights})}/>
     </>:<Hours schedule={schedule} revise={revise} zoneOnly/>}
    </>:page==='team'?<TeamSettings team={team} change={patch=>{setTeam(t=>({...t,...patch}));setProblem('')}} handoff={agents.handoff} update={update}/>
-   :page==='shortcuts'?<Keys call={call} preview={preview} value={shortcuts} mac={initial.platform==='darwin'} change={next=>{setKeys(next);setProblem('')}} busy={busy} warn={warnKeys}/>:<AgentSettings {...{agents,providers,info,update,preview}}/>}
+   :page==='shortcuts'?<Keys call={call} preview={preview} value={shortcuts} mac={initial.platform==='darwin'} change={next=>{setKeys(next);setProblem('')}} busy={busy} warn={warnKeys}/>:<AgentSettings {...{agents,providers,info,update,preview}} call={phone?undefined:call}/>}
   </main>
   <footer className="line">
    <span id="notice" role="status" className={problem?'error':invalid?'attention':''}>

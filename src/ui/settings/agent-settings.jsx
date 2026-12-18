@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {Terminal} from 'lucide-react';
+import {DecisionSettings} from './decision-settings.jsx';
 import {Name} from '../shared/shared.jsx';
 import {plan} from '../../agents/agent-advice.cjs';
 export const clients={codex:'Codex',claude:'Claude Code',antigravity:'Antigravity',copilot:'Copilot CLI'};
@@ -34,7 +35,7 @@ function Advice({agents,providers,info}){
   </div>
  </div>;
 }
-export function AgentSettings({agents:a,update,info,providers,preview}){
+export function AgentSettings({agents:a,update,info,providers,preview,call}){
  const toggle=(key,item,yes)=>update({[key]:yes?[...new Set([...a[key],item])]:a[key].filter(k=>k!==item)});
  const notice=info.publishError||info.warning||info.changed?.length;
  return <>
@@ -83,5 +84,6 @@ export function AgentSettings({agents:a,update,info,providers,preview}){
    <code>pacer plan --provider Codex --workers 3</code>
    <p>Turn on sharing to choose agents and try the suggestions. Nothing changes until you save.</p>
   </section>}
+  {call&&!preview&&<DecisionSettings call={call}/>}
  </>;
 }

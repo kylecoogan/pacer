@@ -157,9 +157,11 @@ function decisions(dir){
   const pick=key=>input[key]===undefined?old?.[key]??null:input[key];
   // Naming a provider, model or limit replaces all three, so a change cannot leave half of the earlier scope.
   const rescoped=['provider','model','limit'].some(k=>input[k]!==undefined);
-  const covers=scope(rescoped||!old?input:old),project=pick('project');
-  const d={version:1,id:old?.id??randomBytes(4).toString('hex'),text:text(pick('text')),agent:agent(pick('agent')),...covers,
-   project:project&&projectOf(project),option:choose(pick('option'),optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
+  const covers=scope(rescoped||!old?input:old),project=pick('project'),words=text(pick('text'));
+  // New words can mean another option, so the earlier one goes unless it is named again.
+  const option=old&&words!==old.text&&input.option===undefined?null:pick('option');
+  const d={version:1,id:old?.id??randomBytes(4).toString('hex'),text:words,agent:agent(pick('agent')),...covers,
+   project:project&&projectOf(project),option:choose(option,optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
    savedAt:old?.savedAt??now,changedAt:now};
   const end=input.ends===undefined&&old&&!(rescoped&&old.ends==='reset')?{ends:old.ends,endsAt:old.endsAt}:ending(input.ends,d,report,now);
   return {...d,...end,seen:situations(d,report,now)};

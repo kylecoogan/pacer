@@ -65,4 +65,20 @@ function planLines(saved,damaged){
   ...saved.shown.map(d=>'- “'+d.text+'” · '+covers(d)+' · '+until(d)+' · saved '+clock(d.savedAt)+' by '+d.agent+(d.changed.length?'. Changed since: '+d.changed.join('; ')+'.':''))]:[]),
   ...(saved.more?[saved.more+' more: pacer decision list.']:[]),damage(damaged)].filter(Boolean);
 }
-module.exports={command,line,covers,until,view,damage,fieldsOf,planLines};
+// For the settings page: one request in, the list as it is now out. Only the fields the page can edit pass through.
+// Ended decisions stay in the list for a month, so a wrong end can be corrected.
+function settingsRequest(dir,report,request={}){
+ const store=decisions(dir),at={report:report(),now:Date.now()};
+ let error;
+ try{
+  if(request.action==='change'){
+   const patch={};
+   for(const key of ['text','provider','model','limit','ends'])if(Object.hasOwn(request.patch??{},key))patch[key]=request.patch[key];
+   store.change(request.id,patch,at);
+  }else if(request.action==='remove')store.remove(request.id);
+  else if(request.action!=='list')throw Error('Unknown action');
+ }catch(e){error=e.userMessage||'Pacer couldn’t save that. Please try again.'}
+ const {decisions:found,damaged}=store.list(at);
+ return {decisions:found.map(d=>({...view(d),active:d.active,covers:covers(d),until:until(d),saved:clock(d.savedAt)})),problem:damage(damaged),...(error?{error}:{})};
+}
+module.exports={command,settingsRequest,line,covers,until,view,damage,fieldsOf,planLines};
