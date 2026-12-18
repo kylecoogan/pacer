@@ -66,6 +66,108 @@ async function seededTeam(t){
  return {server,alice,members};
 }
 
+// A team for pacer suggest: alice (the caller) is furthest behind her plan; bob and dave tie at 2 points below.
+async function suggestTeam(t){
+ const server=await spawnServer({adminToken});
+ t.after(()=>server.stop());
+ const now=Date.now(),codexOnly=report(now,{codex:true});
+ codexOnly.accounts=codexOnly.accounts.filter(a=>a.name==='Codex');
+ const members={
+  alice:report(now,{claude:{delta:-10}}),
+  bob:report(now),
+  carol:report(now,{claude:{delta:5},prefs:{handoff:'proceed'}}),
+  dave:report(now,{claude:{todayLeft:0},prefs:{whenSpent:'solo',handoff:'proceed-slow-or-solo'}}),
+  erin:report(now,{prefs:{allowed:['Codex']}}),
+  frank:report(now-20*60000),
+  hal:report(now,{claude:{todayLeft:0}}),
+  ivan:report(now,{claude:{delta:-6,fable:{left:0,observedAt:now,resetAt:now+day}}}),
+  kim:codexOnly,
+ };
+ const tokens={};
+ for(const [name,data] of Object.entries(members)){tokens[name]=await addMember(server,name);await send(server,name,tokens[name],data)}
+ await addMember(server,'gina');
+ return {server,alice:tokens.alice};
+}
+
+test('pacer suggest ranks teammates who take handoffs by how far behind their own plan they are, then lists the rest with reasons',{skip:!windows},async t=>{
+ const {server,alice}=await suggestTeam(t);
+ const home=tempHome(t);join(home,server,alice);
+ const r=pacer(home,'suggest','--provider','claude','--json');
+ assert.equal(r.status,0,r.stderr);
+ const data=r.json();
+ assert.deepEqual([data.provider,data.model,data.source,data.caller,data.includesCaller],['Claude',null,'server','alice',false]);
+ assert.deepEqual(data.suggested.map(s=>[s.member,s.aheadBy,s.action]),[['ivan',-6,'proceed'],['bob',-2,'proceed'],['dave',-2,'solo']],
+  'most behind first; bob and dave tie and are listed by name');
+ assert.deepEqual(data.ineligible.map(m=>[m.member,m.reason,m.action]),[
+  ['carol','handoff-setting','slow'],['erin','excluded','verify'],['frank','stale-data','verify'],['gina','no-data',null],
+  ['hal','pause','pause'],['kim','not-tracked','verify']]);
+ const frank=data.ineligible.find(m=>m.member==='frank');
+ assert.ok(frank.stale&&frank.ageSeconds>=1200);
+ assert.equal(data.ineligible.find(m=>m.member==='carol').setting,'proceed');
+ const human=pacer(home,'suggest','--provider','Claude');
+ assert.equal(human.status,0,human.stderr);
+ assert.match(human.stdout,/1\. ivan · 6 points below plan[\s\S]*2\. bob · 2 points below plan[\s\S]*3\. dave/);
+ assert.match(human.stdout,/carol · slow, and their handoff setting accepts proceed only/);
+ assert.match(human.stdout,/frank · stale, updated 20 min ago/);
+ assert.match(human.stdout,/Pacer only suggests\. Nothing is sent\./);
+ assert.doesNotMatch(human.stdout,/alice/);
+});
+
+test('pacer suggest includes the caller only when asked, and --model fable checks the Fable budget too',{skip:!windows},async t=>{
+ const {server,alice}=await suggestTeam(t);
+ const home=tempHome(t);join(home,server,alice);
+ const ask=(...args)=>{const r=pacer(home,'suggest',...args,'--json');assert.equal(r.status,0,r.stderr);return r.json()};
+ const self=ask('--provider','Claude','--include-self');
+ assert.equal(self.includesCaller,true);
+ assert.deepEqual(self.suggested.map(s=>s.member),['alice','ivan','bob','dave']);
+ const fable=ask('--model','fable');
+ assert.deepEqual([fable.provider,fable.model],['Claude','fable']);
+ assert.deepEqual(fable.suggested.map(s=>s.member),['bob','dave']);
+ const ivan=fable.ineligible.find(m=>m.member==='ivan');
+ assert.deepEqual([ivan.reason,ivan.detail],['pause','fable-limit'],'ivan’s Fable limit is reached');
+ assert.match(pacer(home,'suggest','--model','fable').stdout,/ivan · pause: the Fable limit is reached/);
+ const gemini=ask('--provider','Gemini');
+ assert.deepEqual(gemini.suggested,[]);
+ assert.match(pacer(home,'suggest','--provider','Gemini').stdout,/Nobody takes a Gemini handoff right now/);
+});
+
+test('pacer suggest uses the team error exit codes and, offline, the cached data where stale members are never suggested',{skip:!windows},async t=>{
+ const {server,alice}=await suggestTeam(t);
+ const home=tempHome(t);
+ let r=pacer(home,'suggest','--provider','Claude');
+ assert.equal(r.status,4);assert.match(r.stderr,/Team mode is off/);
+ const tm=join(home,server,'made-up-wrong-token-000000');
+ r=pacer(home,'suggest','--provider','Claude');
+ assert.equal(r.status,4);assert.match(r.stderr,/refused/);
+ tm.token.save(alice);
+ for(const args of [[],['--member','bob','--provider','Claude'],['--provider','Claude','--workers','2'],['--provider','Codex','--model','fable'],
+  ['--provider','Claude','--include-self','--include-self'],['--provider','Claude','--mode','autonomous']])
+  assert.equal(pacer(home,'suggest',...args).status,2,args.join(' '));
+ const live=pacer(home,'suggest','--provider','Claude','--json');
+ assert.equal(live.status,0,live.stderr);
+ await server.stop();
+ const offline=pacer(home,'suggest','--provider','Claude','--json');
+ assert.equal(offline.status,0,offline.stderr);
+ const cached=offline.json();
+ assert.equal(cached.source,'cache');
+ assert.ok(cached.ageSeconds>=0);
+ assert.deepEqual(cached.suggested.map(s=>s.member),live.json().suggested.map(s=>s.member));
+ assert.ok(!cached.suggested.some(s=>s.stale));
+ assert.equal(cached.ineligible.find(m=>m.member==='frank').reason,'stale-data');
+ assert.match(pacer(home,'suggest','--provider','Claude').stdout,/^Offline · team data from (just now|\d+ min ago)/);
+ // 6: unreachable with nothing cached.
+ fs.rmSync(tm.files.cache);
+ r=pacer(home,'suggest','--provider','Claude');
+ assert.equal(r.status,6);assert.match(r.stderr,/could not be reached/);
+ // 7: nobody on the team has sent data.
+ const empty=await spawnServer({adminToken});
+ t.after(()=>empty.stop());
+ const lonely=tempHome(t);join(lonely,empty,await addMember(empty,'alice'));
+ r=pacer(lonely,'suggest','--provider','Claude');
+ assert.equal(r.status,7);assert.match(r.stderr,/No team member has sent data/);
+ assert.match(pacer(home,'--help').stdout,/pacer suggest --provider Claude[\s\S]*behind their\s+own weekly plan/);
+});
+
 test('the member token is kept encrypted for the current user and never as plain text',{skip:!windows},t=>{
  const home=tempHome(t),tm=team({home}),token='made-up-member-token-abc123';
  assert.equal(tm.token.read(),null);

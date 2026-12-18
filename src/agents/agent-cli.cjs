@@ -10,6 +10,7 @@ const usage=`Pacer · Local budget checks
   pacer plan --available Codex,Claude --mode autonomous --workers 2
   pacer team [--json]
   pacer plan --member alice --provider Claude [--model fable] [--workers 2] [--json]
+  pacer suggest --provider Claude [--model fable] [--include-self] [--json]
   pacer agents status
   pacer agents disconnect
 
@@ -26,6 +27,13 @@ Numbers more than 15 minutes old by this computer's clock are stale: the advice 
 verify and handoff is false. Clocks on different computers can differ: numbers from a
 clock up to 5 minutes ahead count as just reported; further ahead they are stale.
 Offline, team commands use the last team data seen, with its age.
+
+pacer suggest lists teammates whose plan --member handoff is true, most behind their
+own weekly plan for that provider first: lowest aheadBy, the points their week's usage
+is above (+) or below (-) their plan. Equal values are listed by name. Then it lists
+everyone else with the reason: stale, no data, provider not allowed or not tracked,
+pause, verify, or an answer their handoff setting does not accept. You are left out
+unless you add --include-self. Pacer only suggests; nothing is sent.
 
 Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
 or token refused, 5 unknown team member, 6 team server unreachable (and nothing
@@ -100,6 +108,14 @@ function main(argv){
  if(cmd==='team'){
   if(args.some(arg=>arg!=='--json')||args.length>1)throw Error('pacer team takes only --json.');
   return require('./agent-team.cjs').teamCommand({json:args.length===1});
+ }
+ if(cmd==='suggest'){
+  const includeSelf=args.includes('--include-self');
+  const options=parse(args.filter(arg=>arg!=='--include-self'));
+  if(args.filter(arg=>arg==='--include-self').length>1)throw Error('An option was supplied more than once.');
+  if(!options.provider&&!options.model)throw Error('Choose a provider with pacer suggest.');
+  if(Object.keys(options).some(key=>!['provider','model','json'].includes(key)))throw Error('pacer suggest takes --provider, --model fable, --include-self and --json.');
+  return require('./agent-team.cjs').suggestCommand({...options,includeSelf});
  }
  if(!['plan','status','hook'].includes(cmd))throw Error('Run pacer --help to see commands.');
  const options=parse(args),now=Date.now();
