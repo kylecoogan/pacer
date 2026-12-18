@@ -396,7 +396,7 @@ async function welcome(){
  assert.equal(fromApp('settings/setup.cjs').validate(saves.at(-1)).agents.handoff,'proceed');
  w.destroy();
  // Reopened with a saved token: the token is never shown back, and an unchanged save sends no team settings.
- session={...fresh,...saved,team:{enabled:true,server:'http://127.0.0.1:8787',member:'alice',hasToken:true,problem:'The team server refused this member token.'}};
+ session={...fresh,...saved,team:{enabled:true,server:'http://127.0.0.1:8787',member:'alice',hasToken:true,problem:'The team server refused this member token. Pacer stopped sending until you save the team settings again.'}};
  {const ui=await create(950,828);
   await ui.click('#team-page');
   // A refusal from the team server shows on the Team page.

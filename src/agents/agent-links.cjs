@@ -30,7 +30,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
  // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
  // removes those copies while they are still Pacer's own.
  const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs',
-  'team/team.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
+  'team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
  const legacyFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
  const cliFile=name=>path.join(root,'cli',...name.split('/'));
  const commandFile=cliFile('agents/agent-cli.cjs'),sourceRoot=path.dirname(path.dirname(cli));

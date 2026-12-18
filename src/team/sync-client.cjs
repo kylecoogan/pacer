@@ -2,17 +2,11 @@
 // A small client for the sync server's member API (see server/README.md). Errors carry a code:
 //   unreachable  no answer, a timeout, a server error or an unreadable answer
 //   refused      the server rejected the token (401 or 403)
+//   clock_ahead  this computer's clock is over 5 minutes ahead of the server's; a send works once it is corrected
 //   unknown_member, too_large, invalid  other refusals the caller can report
+const {checkServer}=require('./team-rules.cjs');
 const responseLimit=2*1024*1024;
 function failure(code,message){const e=Error(message);e.code=code;return e}
-function checkServer(server){
- let url;
- try{url=new URL(server)}catch{throw failure('invalid','The team server address is not a valid URL.')}
- const loopback=['127.0.0.1','localhost','[::1]'].includes(url.hostname);
- if(url.protocol!=='https:'&&!(url.protocol==='http:'&&loopback))throw failure('invalid','The team server address must use https.');
- if(url.username||url.password||url.search||url.hash)throw failure('invalid','The team server address must not include a user name, query or fragment.');
- return url.origin+url.pathname.replace(/\/+$/,'');
-}
 function client({server,token,timeoutMs=10000,fetch=globalThis.fetch}){
  const base=checkServer(server);
  async function call(method,route,body){
@@ -31,6 +25,7 @@ function client({server,token,timeoutMs=10000,fetch=globalThis.fetch}){
   if(response.status===404&&data?.error==='unknown_member')throw failure('unknown_member',data.message||'No such team member.');
   if(response.status===413)throw failure('too_large','The snapshot is over the server’s 64 KB limit.');
   if(response.status>=500||!response.ok&&!data)throw failure('unreachable','The team server failed to answer.');
+  if(data?.error==='clock_ahead')throw failure('clock_ahead','This computer’s clock is more than 5 minutes ahead of the team server’s. Correct the date and time on this computer.');
   if(!response.ok)throw failure('invalid',data?.message||'The team server refused the request.');
   if(!data||typeof data!=='object')throw failure('unreachable','The team server sent an unreadable answer.');
   return data;
@@ -46,4 +41,4 @@ function client({server,token,timeoutMs=10000,fetch=globalThis.fetch}){
   sendSnapshot(name,snapshot){return call('PUT','/v1/snapshots/'+encodeURIComponent(name),snapshot)},
  };
 }
-module.exports={client,checkServer};
+module.exports={client};

@@ -108,12 +108,14 @@ test('snapshots over 64 KB, malformed snapshots and bad member names are refused
     assert.match(refused.body.error, /^invalid_(json|snapshot)$/);
   }
   const at = reportedAt => ({ ...snapshot({}), reportedAt });
-  for (const reportedAt of ['2026', '2026-10-13', '2026-10-13T20:00', '2026-10-13T20:00:00', 'Tue, 13 Oct 2026 20:00:00 GMT',
-    new Date(Date.now() + 10 * 60000).toISOString()]) {
+  for (const reportedAt of ['2026', '2026-10-13', '2026-10-13T20:00', '2026-10-13T20:00:00', 'Tue, 13 Oct 2026 20:00:00 GMT']) {
     const refused = await call('PUT', '/v1/snapshots/ada', ada, at(reportedAt));
     assert.equal(refused.status, 400, 'expected a refusal for reportedAt ' + reportedAt);
     assert.equal(refused.body.error, 'invalid_snapshot');
   }
+  const ahead = await call('PUT', '/v1/snapshots/ada', ada, at(new Date(Date.now() + 10 * 60000).toISOString()));
+  assert.equal(ahead.status, 400);
+  assert.equal(ahead.body.error, 'clock_ahead', 'A fast sender clock has its own code, so the sender can keep trying.');
   for (const reportedAt of ['2026-10-13T22:00:00+02:00', '2026-10-13T20:00:00Z', new Date(Date.now() + 60000).toISOString()]) {
     assert.equal((await call('PUT', '/v1/snapshots/ada', ada, at(reportedAt))).status, 200,
       'A full timestamp with a zone, up to 5 minutes ahead of the server, is accepted: ' + reportedAt);
@@ -121,7 +123,7 @@ test('snapshots over 64 KB, malformed snapshots and bad member names are refused
   assert.equal((await call('PUT', '/v1/snapshots/ada', ada, snapshot({ later: true }, 2))).status, 200,
     'A newer schema version is stored for readers to judge.');
 
-  for (const name of ['Ada', 'a.b', 'kyle.coordinator', '', 'a b', 'é', 'x'.repeat(65), 7, null]) {
+  for (const name of ['Ada', 'a.b', 'robin.coordinator', '', 'a b', 'é', 'x'.repeat(65), 7, null]) {
     const refused = await call('POST', '/v1/members', admin, { name });
     assert.equal(refused.status, 400, 'expected a refusal for ' + JSON.stringify(name));
     assert.equal(refused.body.error, 'invalid_name');

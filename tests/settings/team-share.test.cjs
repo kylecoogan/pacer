@@ -111,6 +111,24 @@ test('a reading that leaves out a session limit at 0 cannot tell teammates there
  assert.equal(integration.info(s,dashboard,later).report.accounts.find(a=>a.name==='Claude').session.left,0);
 });
 
+test('limit memory is kept only while agent access or team mode is on, and a failure in it is not passed on',t=>{
+ const now=Date.parse('2027-10-13T20:00:00Z'),dashboard=['Codex','Claude'].map(n=>fixture(n,'weighted',now));
+ for(const [agents,on,kept] of [[false,false,false],[true,false,true],[false,true,true]]){
+  const home=tempHome(t),limitFile=path.join(home,'Pacer data','limit-memory.local.json'),integration=bridge({home,limitFile,...command});
+  assert.equal(integration.remember(settings({enabled:agents}),dashboard,{team:on},now),kept);
+  assert.equal(fs.existsSync(limitFile),kept);
+  assert.deepEqual(fs.readdirSync(home),kept?['Pacer data']:[],'nothing else is written');
+ }
+ const broken=[{get name(){throw Error('unreadable')}}];
+ assert.equal(bridge({home:tempHome(t),...command}).remember(settings(),broken,{team:true},now),false);
+ // What it remembers is what the team snapshot then uses.
+ const integration=bridge({home:tempHome(t),...command}),claude=dashboard[1],session=claude.windows.find(w=>w.slot==='five_hour');
+ session.remaining=0;
+ integration.remember(settings(),dashboard,{team:true},now);
+ claude.windows=claude.windows.filter(w=>w!==session);
+ assert.equal(integration.full(settings(),dashboard,now+10000).accounts.find(a=>a.name==='Claude').session.left,0);
+});
+
 test('after a restart, a session limit at 0 still holds for the team snapshot, whatever the agent access setting',t=>{
  const now=Date.parse('2027-10-13T20:00:00Z'),later=now+10000,options={provider:'Claude',mode:'autonomous'};
  for(const agents of [{enabled:false},{enabled:true,allowed:['Codex']}]){
@@ -248,7 +266,7 @@ test('a network failure is logged quietly, never thrown, and the next due readin
  assert.equal(share.reading(both,now+30000),null,'no retry inside the minute');
  assert.equal(share.view().problem,'','a network failure is not a settings problem');
  down=false;
- assert.equal(await share.reading(both,now+60000),true);
+ assert.equal(await share.reading(both,now+60000),true,'the retry failed; logs: '+logs.join(' | '));
  assert.equal((await received(server)).reportedAt,new Date(now+60000).toISOString());
 });
 
@@ -260,6 +278,7 @@ test('a refused token stops the sends and shows a problem until the team setting
   const now=Date.now();
   assert.equal(await share.reading(both,now),false);
   assert.match(share.view().problem,code);
+  assert.match(share.view().problem,/stopped sending until you save the team settings again/);
   assert.equal(logs.length,1);
   for(const later of [1,2,10].map(m=>now+m*minute))assert.equal(share.reading(both,later),null);
   assert.equal(net.calls.length,1);
@@ -269,6 +288,29 @@ test('a refused token stops the sends and shows a problem until the team setting
   assert.equal(await share.reading(both,now+11*minute),true);
   assert.equal(net.calls.at(-1).init.headers.authorization,'Bearer made-up-new-token-0002');
  }
+});
+
+test('a clock more than 5 minutes fast shows a problem, keeps trying once a minute and clears after a send succeeds',{skip:!windows},async t=>{
+ let down=false;
+ const flaky=async(url,init)=>{if(down)throw TypeError('fetch failed');return fetch(url,init)};
+ const {server,share,logs}=await joined(t,{fetch:flaky}),now=Date.now(),fast=now+10*minute;
+ assert.equal(await share.reading(both,fast),false);
+ assert.match(share.view().problem,/clock/);
+ assert.doesNotMatch(share.view().problem,/stopped sending|save the team settings/);
+ assert.equal(share.reading(both,fast+30000),null,'still at most once a minute');
+ assert.equal(await share.reading(both,fast+minute),false,'tried again, and refused again');
+ down=true;
+ assert.equal(await share.reading(both,fast+2*minute),false);
+ assert.match(share.view().problem,/clock/,'a network failure does not show that the clock is right');
+ down=false;
+ assert.equal(logs.length,3);
+ assert.equal(await received(server),null);
+ // The clock is corrected, so the next reading's time is before the last attempt's. It is sent at once.
+ assert.equal(await share.reading(both,now+1000),true,logs.join(' | '));
+ assert.equal(share.view().problem,'');
+ assert.equal((await received(server)).reportedAt,new Date(now+1000).toISOString());
+ assert.equal(share.reading(both,now+31000),null);
+ assert.ok(await share.reading(both,now+61000));
 });
 
 test('saving the team settings again unchanged retries after a refusal',{skip:!windows},async t=>{

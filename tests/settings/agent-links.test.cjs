@@ -21,7 +21,7 @@ function homeFor(t,platform=process.platform){
 const all=['codex','claude','antigravity','copilot'];
 // The command's files as the app ships them: agents/ and team/ under one folder.
 const commandFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs',
- 'team/team.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
+ 'team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
 function copyCommand(folder){
  for(const name of commandFiles){
   const target=path.join(folder,...name.split('/'));

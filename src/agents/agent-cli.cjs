@@ -2,6 +2,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
 const {plan,handoff,names,reasons}=require('./agent-advice.cjs');
+const {memberName}=require('../team/team-rules.cjs');
 const usage=`Pacer · Local budget checks
 
   pacer status [--json]
@@ -50,6 +51,8 @@ JSON fields (every result has version: 1; times are ISO strings, ages in seconds
     member, reason, action, detail (the plan reason), setting, message, reportedAt,
     ageSeconds, stale. reason is one of stale-data, no-data, not-tracked, excluded,
     pause, verify or handoff-setting (an answer their setting does not accept).
+  A member's handoff (team) or setting (suggest) is null when they have sent no
+    usable report.
 
 Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
 or token refused, 5 unknown team member, 6 team server unreachable (and nothing
@@ -76,8 +79,7 @@ function parse(args){
   else if(arg==='--workers'&&/^(?:0|[1-9][0-9]?)$/.test(text)&&Number(text)<=64)options.workers=Number(text);
   else if(arg==='--model'&&text?.toLowerCase()==='fable')options.model='fable';
   else if(arg==='--host'&&Object.hasOwn(hostNames,text))options.host=text;
-  // Member names are case-insensitive; the server stores them in lowercase.
-  else if(arg==='--member'&&/^[a-z0-9_-]{1,64}$/i.test(text?.trim()??''))options.member=text.trim().toLowerCase();
+  else if(arg==='--member')options.member=memberName(text);
   else throw Error('Unsupported argument or missing value. Run pacer --help.');
  }
  if(options.model&&options.provider&&options.provider!=='Claude')throw Error('Fable uses Claude.');

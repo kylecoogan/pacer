@@ -105,6 +105,8 @@ test('pacer suggest ranks teammates who take handoffs by how far behind their ow
  const frank=data.ineligible.find(m=>m.member==='frank');
  assert.ok(frank.stale&&frank.ageSeconds>=1200);
  assert.equal(data.ineligible.find(m=>m.member==='carol').setting,'proceed');
+ assert.equal(data.ineligible.find(m=>m.member==='frank').setting,'proceed-or-slow','old numbers still carry their own setting');
+ assert.equal(data.ineligible.find(m=>m.member==='lee').setting,null,'no usable report, so their setting is unknown');
  const human=pacer(home,'suggest','--provider','Claude');
  assert.equal(human.status,0,human.stderr);
  assert.match(human.stdout,/1\. ivan · 6 points below plan[\s\S]*2\. bob · 2 points below plan[\s\S]*3\. dave/);
@@ -121,6 +123,28 @@ test('pacer suggest ranks teammates who take handoffs by how far behind their ow
  const help=pacer(home,'--help').stdout;
  for(const key of new Set([...Object.keys(data),...data.suggested.flatMap(Object.keys),...data.ineligible.flatMap(Object.keys),...data.ineligible.map(m=>m.reason)]))
   assert.match(help,new RegExp('(^|[^\\w-])'+key+'([^\\w-]|$)','m'),'pacer --help lists '+key);
+});
+
+test('a member whose snapshot has no usable report has no known handoff setting',{skip:!windows},async t=>{
+ const {server,alice}=await seededTeam(t),now=Date.now();
+ const newer=buildSnapshot({report:report(now),history:[]});
+ await call(server,'PUT','/v1/snapshots/mia',await addMember(server,'mia'),{...newer,version:2});
+ await call(server,'PUT','/v1/snapshots/ned',await addMember(server,'ned'),{...newer,data:{}});
+ const old=buildSnapshot({report:report(now-20*60000,{prefs:{handoff:'proceed'}}),history:[]});
+ await call(server,'PUT','/v1/snapshots/oda',await addMember(server,'oda'),old);
+ const home=tempHome(t);join(home,server,alice);
+ const members=pacer(home,'team','--json').json().members,ineligible=pacer(home,'suggest','--provider','Claude','--json').json().ineligible;
+ for(const name of ['mia','ned']){
+  assert.equal(members.find(m=>m.name===name).handoff,null,name);
+  assert.equal(ineligible.find(m=>m.member===name).setting,null,name);
+ }
+ // A stale report is still their own report.
+ assert.equal(members.find(m=>m.name==='oda').handoff,'proceed');
+ assert.equal(ineligible.find(m=>m.member==='oda').setting,'proceed');
+ assert.match(pacer(home,'team').stdout,/mia\s+-\s+no usable data/);
+ const human=pacer(home,'suggest','--provider','Claude').stdout;
+ assert.match(human,/mia · verify: their snapshot has no usable report/);
+ assert.doesNotMatch(human,/null|undefined/);
 });
 
 test('pacer suggest includes the caller only when asked, and --model fable checks the Fable budget too',{skip:!windows},async t=>{
@@ -369,7 +393,7 @@ test('turning team mode on installs the pacer command with the team files, witho
  installCommand({...options,enabled:true});
  const bin=path.join(home,'.local','bin','pacer.cmd');
  assert.ok(fs.existsSync(bin));
- for(const name of ['agents/agent-team.cjs','team/team.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'])
+ for(const name of ['agents/agent-team.cjs','team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'])
   assert.ok(fs.existsSync(path.join(home,'.pacer','cli',...name.split('/'))),name);
  assert.equal(fs.existsSync(path.join(home,'.claude')),false,'no agent profile is linked');
  const run=(...args)=>spawnSync('cmd.exe',['/d','/c','call',bin,...args],{cwd:home,encoding:'utf8',timeout:300000,windowsHide:true,

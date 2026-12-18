@@ -12,11 +12,18 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
  const limits=limitMemory({file:limitFile,seed:file});
  let publishError=false;
  // The full report for every provider Pacer reads, with omitted limits carried forward, whatever the
- // agent-access setting. The team snapshot sends it; call it after every reading so the memory stays current.
+ // agent-access setting. The team snapshot sends it.
  function full(settings,dashboard,now=Date.now()){
   const next=report(selected(settings,dashboard),settings.agents,now);
   limits.carry(next.accounts,now);
   return next;
+ }
+ // Call after every reading. Updates the memory of omitted limits that the agent report and the team snapshot
+ // share, only while agent access or team mode uses it: with both off, nothing is worked out or written.
+ // Returns whether the memory was updated. It never throws, so a failure cannot hold back the reading.
+ function remember(settings,dashboard,{team=false}={},now=Date.now()){
+  if(!settings.agents?.enabled&&!team)return false;
+  try{full(settings,dashboard,now);return true}catch{return false}
  }
  function snapshot(settings,dashboard,now){
   return settings.agents?.enabled?full(settings,dashboard,now):report(selected(settings,dashboard),settings.agents,now);
@@ -55,6 +62,6 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
   }
   try{return save(next)}catch(error){undo?.();throw error}
  }
- return {info,update,apply,full};
+ return {info,update,apply,full,remember};
 }
 module.exports={create};

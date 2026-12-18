@@ -96,8 +96,12 @@ function checkSnapshot(body, serverNow) {
   if (!Number.isFinite(reported)) {
     fail('Give reportedAt as a full ISO 8601 timestamp with a zone, such as 2026-10-13T20:00:00Z.');
   }
-  if (reported > serverNow + maxAheadMs) fail('reportedAt is more than 5 minutes ahead of the server clock.');
   if (!body.data || typeof body.data !== 'object' || Array.isArray(body.data)) fail('Give the snapshot contents as a data object.');
+  // Last, and with its own code: a snapshot with only this wrong is accepted once the sender's clock is right,
+  // so the sender may keep trying.
+  if (reported > serverNow + maxAheadMs) {
+    throw new Refusal(400, 'clock_ahead', 'reportedAt is more than 5 minutes ahead of the server clock.');
+  }
   return body;
 }
 

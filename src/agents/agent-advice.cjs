@@ -24,9 +24,14 @@ function preferences(input={},providers=names){
   handoff:choice(p.handoff,handoffSettings)
  };
 }
-// Which unattended answers mean a member takes handoffs. The first is the default.
-const handoffSettings=['proceed-or-slow','proceed','proceed-slow-or-solo'];
-const accepted={'proceed':['proceed'],'proceed-or-slow':['proceed','slow'],'proceed-slow-or-solo':['proceed','slow','solo']};
+// The handoff settings: which unattended answers mean a member takes handoffs, how the command words that, and
+// the choice Settings shows. The first is the default.
+const handoffOptions={
+ 'proceed-or-slow':{accepts:['proceed','slow'],text:'proceed or slow',choice:'When Pacer says proceed or slow'},
+ 'proceed':{accepts:['proceed'],text:'proceed only',choice:'Only when Pacer says proceed'},
+ 'proceed-slow-or-solo':{accepts:['proceed','slow','solo'],text:'proceed, slow or solo',choice:'When Pacer says proceed, slow or solo'}
+};
+const handoffSettings=Object.keys(handoffOptions);
 // Handoff advice is always unattended and locked to one provider, so switch cannot occur.
 // No requested provider, pause, verify and a provider outside the allow-list all mean no.
 function handoff(report,options={},now=Date.now()){
@@ -34,7 +39,7 @@ function handoff(report,options={},now=Date.now()){
  if(!provider)return {handoff:false,answer:null};
  const answer=plan(report,{...options,provider,mode:'autonomous',locked:true},now);
  const setting=preferences(report?.preferences).handoff;
- return {handoff:accepted[setting].includes(answer.action),answer};
+ return {handoff:handoffOptions[setting].accepts.includes(answer.action),answer};
 }
 function windowReading(w,now){
  if(!w)return null;
@@ -128,4 +133,4 @@ function plan(report,options={},now=Date.now()){
  if(['spent','unscheduled'].includes(chosen.state)&&prefs.whenSpent==='solo')return finish('solo',why+'Work alone. Do not start another agent.');
  return finish('pause',why+'Keep progress and pause new heavy work. Recheck before resuming.');
 }
-module.exports={plan,handoff,handoffSettings,preferences,names,ageLimit,reasons};
+module.exports={plan,handoff,handoffOptions,handoffSettings,preferences,names,ageLimit,reasons};

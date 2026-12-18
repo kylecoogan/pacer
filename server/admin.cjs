@@ -4,7 +4,7 @@
 // Usage and exit codes: server/README.md, "Manage members in both services", or `node server/admin.cjs --help`.
 // Admin tokens come only from the environment or a hidden prompt, and are never printed.
 
-const { checkServer } = require('../src/team/sync-client.cjs');
+const { checkServer } = require('../src/team/team-rules.cjs');
 
 const USAGE = `Usage: node server/admin.cjs <command> <name>
 
@@ -16,7 +16,8 @@ Commands:
                  them back in. agent-mail does not record a revoke, so this command
                  cannot tell if one was done before; running it again is harmless
   remove <name>  Remove the member from both services. This also deletes their
-                 Pacer snapshot
+                 Pacer snapshot. agent-mail sets their old mail and offers aside, so
+                 a member added again starts with none
 
 Settings (environment):
   PACER_SYNC_URL, AGENT_MAIL_URL                  The two services. Each must use https, unless it
@@ -151,6 +152,10 @@ async function survey({ pacer, mail }) {
 const run = (command, name) => `node server/admin.cjs ${command} ${name}` +
   (command === 'remove' ? ' (this also deletes their Pacer snapshot, if any)' : '');
 
+// The repair for a member whom only agent-mail has.
+const startAgain = name => ` To start again, run: ${run('remove', name)}, then add ${name}. ` +
+  'agent-mail sets their old mail and offers aside, so the re-added member starts with none.';
+
 const nothingChanged = error => (error instanceof Unsure ? error : new Stop(EXIT.refused, error.message + ' Nothing changed.'));
 
 async function add(name, both, print) {
@@ -160,33 +165,35 @@ async function add(name, both, print) {
   if (where.length) {
     const repair = where.length === 2 ? ''
       : inPacer.has(name) ? ` To add them to agent-mail too, with new tokens for both, run: ${run('rotate', name)}`
-        : ` To start again, run: ${run('remove', name)}, then add ${name}`;
+        : startAgain(name);
     throw new Stop(EXIT.refused, `${name} is already a member of ${where.join(' and ')}. Nothing changed.${repair}`);
   }
   // Take the member out of the services that did, or may have, added them. A service that refused the
   // add is left alone: the name there may be someone else's. `unsure` is the service that may have added
-  // them: if it has no such member yet, its add could still arrive after this check.
+  // them: if it has no such member yet, its add could still arrive after this check. If it has one, nothing
+  // tells this command's add from one that someone else made since the survey, so the message says both.
   async function undo(error, from, unsure) {
     const failed = [];
-    let late = '';
+    let late = '', others = '';
     for (const one of from) {
       try {
-        if (!(await one.remove(name)) && one === unsure) {
-          late = ` ${one.label} does not have ${name}, but that add could still arrive.`;
-        }
+        const removed = await one.remove(name);
+        if (one !== unsure) continue;
+        if (removed) others = ` If someone else added ${name} to ${one.label} at the same time, their add was undone too.`;
+        else late = ` ${one.label} does not have ${name}, but that add could still arrive.`;
       } catch {
         failed.push(one.label);
       }
     }
     if (failed.length) {
-      return new Stop(EXIT.differ, `${error.message} ${name} may still be a member of ${failed.join(' and ')}. ` +
+      return new Stop(EXIT.differ, `${error.message} ${name} may still be a member of ${failed.join(' and ')}.${others} ` +
         `To take them out, run: ${run('remove', name)}`);
     }
     if (late) {
       return new Stop(EXIT.differ, `${error.message}${late}${from.length > 1 ? ` ${name} is out of Pacer again.` : ''} ` +
         `To try again, or to see if it arrived, run: ${run('add', name)}`);
     }
-    return new Stop(EXIT.refused, `${error.message} ${name} was taken out of ${from.map(one => one.label).join(' and ')} again. Nothing changed.`);
+    return new Stop(EXIT.refused, `${error.message} ${name} was taken out of ${from.map(one => one.label).join(' and ')} again.${others || ' Nothing changed.'}`);
   }
   let pacerToken, mailToken;
   try {
@@ -212,7 +219,7 @@ async function rotate(name, both, print) {
   const { inPacer, inMail } = await survey(both);
   if (!inPacer.has(name)) {
     throw new Stop(EXIT.refused, `${name} is not a member of Pacer. Nothing changed.` +
-      (inMail.has(name) ? ` To start again, run: ${run('remove', name)}, then add ${name}` : ''));
+      (inMail.has(name) ? startAgain(name) : ''));
   }
   const readmit = !inMail.has(name);
   // Check this before Pacer rotates: agent-mail would refuse the add, however often rotate ran.

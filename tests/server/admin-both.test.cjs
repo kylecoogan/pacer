@@ -66,6 +66,13 @@ async function addBoth(name) {
   return { pacer: tokenAfter(added.out, 'Pacer'), mail: tokenAfter(added.out, 'agent-mail') };
 }
 
+// An add that may have reached `label` was undone there. It may have been someone else's, so the command must say so.
+function assertUndone(err, name, label, cause) {
+  assert.match(err, cause);
+  assert.match(err, new RegExp(`${name} was taken out of .*${label}.* again\\. If someone else added ${name} to ${label} at the same time, their add was undone too\\.`));
+  assert.doesNotMatch(err, /Nothing changed/);
+}
+
 test('add registers the name in both services and prints each member token once', async () => {
   const name = fresh();
   const result = await admin(['add', name]);
@@ -189,7 +196,7 @@ test('add whose agent-mail reply is lost takes the member out of both services a
     await proxy.stop();
   }
   assert.equal(result.code, 1, result.err);
-  assert.match(result.err, /No reply from agent-mail.*Nothing changed/s);
+  assertUndone(result.err, name, 'agent-mail', /No reply from agent-mail/);
   assert.doesNotMatch(result.out, /token:/);
   assert.ok(!(await pacerMembers()).includes(name), 'taken out of Pacer');
   assert.ok(!(await mailMembers()).includes(name), 'taken out of agent-mail, which had added it');
@@ -205,7 +212,7 @@ test('add whose Pacer reply is not JSON takes the member out of Pacer again, wit
     await proxy.stop();
   }
   assert.equal(result.code, 1, result.err);
-  assert.match(result.err, /Pacer answered HTTP 200 without the expected JSON.*Nothing changed/s);
+  assertUndone(result.err, name, 'Pacer', /Pacer answered HTTP 200 without the expected JSON/);
   assert.doesNotMatch(result.err, /TypeError|\n\s+at /);
   assert.ok(!(await pacerMembers()).includes(name));
   assert.ok(!(await mailMembers()).includes(name));
@@ -452,7 +459,7 @@ test('a server error after the change was made is treated as a change that may h
     const added = fresh();
     const add = await adminWithFault('add', added, service, 'apply-502');
     assert.equal(add.code, 1, service + ' add: ' + add.err);
-    assert.match(add.err, /HTTP 502.*may have made the change.*again\. Nothing changed/s);
+    assertUndone(add.err, added, service === 'pacer' ? 'Pacer' : 'agent-mail', /HTTP 502.*may have made the change/s);
     assert.ok(!(await pacerMembers()).includes(added), service + ': add undone in Pacer');
     assert.ok(!(await mailMembers()).includes(added), service + ': add undone in agent-mail');
 
@@ -471,6 +478,34 @@ test('a server error after the change was made is treated as a change that may h
       assert.ok(!(await pacerTokenWorks(old.pacer)), at);
       assert.ok(!(await mailTokenWorks(old.mail)), at);
     }
+  }
+});
+
+test('an unsure add that is undone over another admin’s add of the same name says so, even when the rollback is partial', async () => {
+  for (const service of ['pacer', 'mail']) {
+    const name = fresh();
+    // Another admin adds the name just before this command's add is lost on the way.
+    const other = async () => {
+      const added = service === 'pacer' ? await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name })
+        : await call(mail.url, 'POST', '/v1/admin/members', MAIL_ADMIN, { name });
+      assert.equal(added.status, 201);
+      return 'only-502';
+    };
+    const result = await adminWithFault('add', name, service, other);
+    assert.equal(result.code, 1, result.err);
+    assertUndone(result.err, name, service === 'pacer' ? 'Pacer' : 'agent-mail', /HTTP 502/);
+    assert.ok(!(await (service === 'pacer' ? pacerMembers : mailMembers)()).includes(name), 'their add is gone');
+  }
+  const name = fresh();
+  const mailProxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route === '/v1/admin/members' && 'apply-502');
+  const pacerProxy = await startFaultProxy(pacer.url, method => method === 'DELETE');
+  try {
+    const result = await admin(['add', name], { mailUrl: mailProxy.url, pacerUrl: pacerProxy.url });
+    assert.equal(result.code, 3, result.err);
+    assert.match(result.err, /may still be a member of Pacer/);
+    assert.match(result.err, /If someone else added .* to agent-mail at the same time, their add was undone too/);
+  } finally {
+    await Promise.all([mailProxy.stop(), pacerProxy.stop()]);
   }
 });
 
@@ -628,6 +663,11 @@ test('add on a member of one service suggests the repair that loses least', asyn
   const mailOnly = await admin(['add', inMail]);
   assert.equal(mailOnly.code, 1, mailOnly.err);
   assert.match(mailOnly.err, new RegExp('node server/admin\\.cjs remove ' + inMail));
+  const rotated = await admin(['rotate', inMail]);
+  assert.equal(rotated.code, 1, rotated.err);
+  for (const { err } of [mailOnly, rotated]) {
+    assert.match(err, /then add .*agent-mail sets their old mail and offers aside, so the re-added member starts with none/);
+  }
 });
 
 test('every suggestion of remove says it deletes the Pacer snapshot', () => {
@@ -640,6 +680,7 @@ test('the help says remove deletes the Pacer snapshot', async () => {
   const result = await admin(['--help']);
   assert.equal(result.code, 0);
   assert.match(result.out, /remove <name>[^\n]*\n[^\n]*Pacer snapshot/);
+  assert.match(result.out.replace(/\s+/g, ' '), /agent-mail sets their old mail and offers aside, so a member added again starts with none/);
 });
 
 test('an error that is not the service itself refusing is treated as a change that may have been made', async () => {

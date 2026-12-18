@@ -1,7 +1,7 @@
 'use strict';
 // `pacer team` and `pacer plan --member`. Advice about a teammate uses the caller's clock and the member's own
 // snapshot: their report, preferences, allow-list and handoff setting.
-const {plan,handoff,preferences,ageLimit,reasons}=require('./agent-advice.cjs');
+const {plan,handoff,handoffOptions,preferences,ageLimit,reasons}=require('./agent-advice.cjs');
 const {team}=require('../team/team.cjs');
 const exits={notConfigured:4,unknownMember:5,unreachable:6,noData:7,secureStore:8};
 // The server accepts a sender clock up to 5 minutes ahead. Such a snapshot counts as just reported.
@@ -36,11 +36,15 @@ async function load(t){
 }
 function describe(entry,now){
  const snapshot=entry?.snapshot,name=String(entry?.name);
- if(!snapshot)return {name,reportedAt:null,age:NaN,stale:true,report:null,at:now,empty:true};
+ if(!snapshot)return {name,reportedAt:null,age:NaN,stale:true,report:null,at:now,empty:true,setting:null};
  const reportedAt=Date.parse(snapshot.reportedAt),age=now-reportedAt;
  const report=snapshot.version===1&&snapshot.data?.report?.version===1?snapshot.data.report:null;
  const stale=!(age<=ageLimit&&age>=-skew);
- return {name,reportedAt,age,stale,report,at:age<0&&!stale?reportedAt:now,empty:false};
+ const at=age<0&&!stale?reportedAt:now;
+ // Stale numbers are read as they were at the member's last update. Without a usable report their handoff setting
+ // is unknown: null, never the default.
+ const last=plan(report,{mode:'autonomous'},stale&&Number.isFinite(reportedAt)?reportedAt:at);
+ return {name,reportedAt,age,stale,report,at,empty:false,last,setting:last.asOf?preferences(report.preferences).handoff:null};
 }
 // The plan --member answer about one member who has sent data: unattended, locked to the provider, with the
 // member's own preferences and a handoff yes/no from their handoff setting. Stale numbers mean verify, no handoff.
@@ -54,11 +58,9 @@ function advise(m,options,source){
 }
 function memberRow(entry,now){
  const m=describe(entry,now);
- // Stale numbers are shown as they were at the member's last update, marked stale.
- const answer=m.empty?null:plan(m.report,{mode:'autonomous'},m.stale&&Number.isFinite(m.reportedAt)?m.reportedAt:m.at);
  return {name:m.name,reportedAt:iso(m.reportedAt),ageSeconds:Number.isFinite(m.age)?Math.round(m.age/1000):null,stale:m.stale,
-  handoff:m.empty?null:preferences(m.report?.preferences).handoff,
-  providers:(answer?.providers??[]).map(p=>({name:p.name,state:m.stale?'stale':p.state,lastState:p.state,weekLeft:p.weekLeft,
+  handoff:m.setting,
+  providers:(m.last?.providers??[]).map(p=>({name:p.name,state:m.stale?'stale':p.state,lastState:p.state,weekLeft:p.weekLeft,
    todayLeft:p.todayLeft,budget:p.budget,resetAt:p.resetAt,session:p.session,fable:p.fable}))};
 }
 const pct=n=>n==null?'-':Number(n.toFixed(1))+'%';
@@ -119,7 +121,6 @@ function why(a){
  if(a.action==='verify'||a.action==='pause')return a.action;
  return 'handoff-setting';
 }
-const settingText={'proceed':'proceed only','proceed-or-slow':'proceed or slow','proceed-slow-or-solo':'proceed, slow or solo'};
 function points(aheadBy){
  if(aheadBy==null)return 'pace unknown';
  if(aheadBy===0)return 'on plan';
@@ -131,7 +132,7 @@ function reasonText(m,provider){
   case 'stale-data':return 'stale, '+(m.ageSeconds<0?'':'updated ')+ago(m.ageSeconds*1000);
   case 'excluded':return provider+' is outside their allowed providers';
   case 'not-tracked':return 'no '+provider+' data';
-  case 'handoff-setting':return m.action+', and their handoff setting accepts '+settingText[m.setting];
+  case 'handoff-setting':return m.action+', and their handoff setting accepts '+handoffOptions[m.setting].text;
   default:return m.action+': '+(m.detail==='no-report'?'their snapshot has no usable report':reasons[m.detail]??m.detail??'no current reading');
  }
 }
@@ -149,7 +150,7 @@ async function suggestCommand(options,{home}={}){
    const base={member:m.name,reportedAt:iso(m.reportedAt),ageSeconds:Number.isFinite(m.age)?Math.round(m.age/1000):null,stale:m.stale};
    if(m.empty){ineligible.push({...base,reason:'no-data',action:null,detail:null,setting:null,message:m.name+' has not sent any team data yet.'});continue}
    const a=advise(m,advice,data.source);
-   const setting=preferences(m.report?.preferences).handoff;
+   const {setting}=m;
    if(a.handoff){
     const row=a.providers.find(p=>p.name===a.provider);
     suggested.push({...base,action:a.action,aheadBy:row?.aheadBy??null,weekLeft:row?.weekLeft??null,todayLeft:row?.todayLeft??null,budget:row?.budget??null,setting});
