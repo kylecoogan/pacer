@@ -38,6 +38,8 @@ esac
 exec '${bin}/claude-waits' 300
 `, { mode: 0o755 });
   // Its own name keeps the waiting program easy to find in a process list.
+  // A restarted app uses the same home again.
+  fs.rmSync(path.join(bin, 'claude-waits'), { force: true });
   fs.symlinkSync('/bin/sleep', path.join(bin, 'claude-waits'));
   const set = value => {
     fs.writeFileSync(path.join(home, 'claude-usage'), usage());
