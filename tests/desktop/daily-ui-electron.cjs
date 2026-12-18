@@ -405,8 +405,18 @@ async function welcome(){
   assert.match(await ui.js('document.getElementById("team-token").placeholder'),/Saved/);
   assert.equal(await ui.js('document.documentElement.innerHTML.includes('+JSON.stringify(memberToken)+')'),false);
   assert.equal(await ui.js('document.getElementById("save").disabled'),false);
+  // Saving again unchanged retries: the team settings go with the save, with no token, so the saved one is kept.
   await ui.click('#save');
-  assert.equal(saves.length,4);assert.equal(saves.at(-1).team,undefined);
+  assert.equal(saves.length,4);
+  assert.deepEqual(saves.at(-1).team,{enabled:true,server:'http://127.0.0.1:8787',member:'alice',token:''});
+  ui.w.destroy();}
+ // Without a problem, an unchanged save sends no team settings.
+ session={...session,team:{...session.team,problem:''}};
+ {const ui=await create(950,828);
+  await ui.click('#team-page');
+  assert.equal(await ui.js('!!document.getElementById("team-problem")'),false);
+  await ui.click('#save');
+  assert.equal(saves.length,5);assert.equal(saves.at(-1).team,undefined);
   ui.w.destroy();}
  saves.splice(2);
  session={...fresh,...saved,theme:'light',team:{enabled:true,server:'https://pacer-team.example.com',member:'alice',hasToken:true}};answers={Codex:'signin',Claude:'paused',Gemini:'connected'};

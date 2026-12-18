@@ -111,6 +111,29 @@ test('a reading that leaves out a session limit at 0 cannot tell teammates there
  assert.equal(integration.info(s,dashboard,later).report.accounts.find(a=>a.name==='Claude').session.left,0);
 });
 
+test('after a restart, a session limit at 0 still holds for the team snapshot, whatever the agent access setting',t=>{
+ const now=Date.parse('2027-10-13T20:00:00Z'),later=now+10000,options={provider:'Claude',mode:'autonomous'};
+ for(const agents of [{enabled:false},{enabled:true,allowed:['Codex']}]){
+  const home=tempHome(t),s=settings(agents),dashboard=['Codex','Claude'].map(n=>fixture(n,'weighted',now));
+  const limitFile=path.join(home,'Pacer data','limit-memory.local.json');
+  if(agents.enabled)require(path.join(app,'agents/agent-links.cjs')).linker({home}).configure([],false);
+  const claude=dashboard[1],session=claude.windows.find(w=>w.slot==='five_hour');
+  session.remaining=0;
+  const before=bridge({home,limitFile,...command});
+  before.full(s,dashboard,now);before.update(s,dashboard,now);
+  claude.windows=claude.windows.filter(w=>w!==session);
+  const after=bridge({home,limitFile,...command});
+  const team=snapshot({report:after.full(s,dashboard,later)}).data.report;
+  assert.equal(team.accounts.find(a=>a.name==='Claude').session.left,0,JSON.stringify(agents));
+  assert.ok(['verify','pause'].includes(plan(team,options,later).action));
+  // The saved memory is small and holds only limits.
+  const saved=fs.readFileSync(limitFile,'utf8');
+  assert.ok(Buffer.byteLength(saved)<=32768);
+  assert.deepEqual(Object.keys(JSON.parse(saved)),['version','accounts']);
+  assert.ok(JSON.parse(saved).accounts.every(a=>Object.keys(a).every(k=>['name','session','fable'].includes(k))));
+ }
+});
+
 // A fetch that records every call and answers like the sync server would.
 function recorder(answer=()=>new Response(JSON.stringify({ok:true}),{status:200})){
  const calls=[];
@@ -246,6 +269,21 @@ test('a refused token stops the sends and shows a problem until the team setting
   assert.equal(await share.reading(both,now+11*minute),true);
   assert.equal(net.calls.at(-1).init.headers.authorization,'Bearer made-up-new-token-0002');
  }
+});
+
+test('saving the team settings again unchanged retries after a refusal',{skip:!windows},async t=>{
+ let refuse=true;
+ const answer=(url,init)=>refuse?new Response(JSON.stringify({error:'unknown_member',message:'No member alice.'}),{status:404}):fetch(url,init);
+ const {server,share}=await joined(t,{fetch:answer}),now=Date.now();
+ assert.equal(await share.reading(both,now),false);
+ assert.match(share.view().problem,/No member alice/);
+ refuse=false;
+ // The admin fixed it on the server. The member saves the same settings, with no token typed.
+ const {enabled,server:address,member}=share.view();
+ await share.apply({enabled,server:address,member},command);
+ assert.equal(share.view().problem,'');
+ assert.equal(await share.reading(both,now+minute),true);
+ assert.ok(await received(server));
 });
 
 test('a token saved while the saved one is still being read is the one sent',async t=>{

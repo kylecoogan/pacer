@@ -4,11 +4,12 @@ const {linker}=require('./agent-links.cjs');
 const {report,publish}=require('./agent-export.cjs');
 const {limitMemory}=require('./limit-memory.cjs');
 const {validate}=require('../settings/setup.cjs');
-function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs')}={}){
+// limitFile: where the memory of omitted limits is saved (the app passes its own data folder).
+function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),limitFile=path.join(home,'.pacer','limit-memory.local.json')}={}){
  const links=linker({home,node,cli}),file=path.join(home,'.pacer','agent-status.local.json');
  const selected=(settings,dashboard)=>dashboard.filter(d=>settings.providers.includes(d.name));
  // A temporarily omitted sublimit must not grant capacity (see limit-memory.cjs).
- const limits=limitMemory({file});
+ const limits=limitMemory({file:limitFile,seed:file});
  let publishError=false;
  // The full report for every provider Pacer reads, with omitted limits carried forward, whatever the
  // agent-access setting. The team snapshot sends it; call it after every reading so the memory stays current.

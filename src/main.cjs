@@ -60,7 +60,7 @@ const duetReader=require('./providers/duet-reader.cjs').create({
  changed:()=>{if(!quitting){send();phoneShare.notify()}}
 });
 const agentCommand={node:isMac?process.execPath:path.join(installation,'collectors','runtime','node.exe'),cli:path.join(root,'agents','agent-cli.cjs')};
-const agentBridge=require('./agents/agent-bridge.cjs').create(agentCommand);
+const agentBridge=require('./agents/agent-bridge.cjs').create({...agentCommand,limitFile:path.join(data,'limit-memory.local.json')});
 // Team mode: off by default. When on, the snapshot goes to the team server after readings, at most once a minute.
 const teamShare=require('./team/team-share.cjs').sharer({log:message=>console.warn('Pacer team mode: '+message)});
 let agentReportError=false,keyNotice=null,keyConflict='';

@@ -126,7 +126,8 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
   e.preventDefault();if(invalid||submitted.current)return;
   submitted.current=true;setSaving(true);setProblem('');
   try{
-   const teamInput=teamChanged?{team:{enabled:team.enabled,server:team.server.trim(),member:team.member.trim(),token:team.token.trim()}}:{};
+   // A team problem (a refusal from the server) is retried by saving again, even with nothing changed.
+   const teamInput=teamChanged||teamPage&&team.problem?{team:{enabled:team.enabled,server:team.server.trim(),member:team.member.trim(),token:team.token.trim()}}:{};
    const response=preview?await call('finish'):await call('save',{providers,schedule,agents,shortcuts,...teamInput});
    if(response?.saved)return;
    setProblem(response?.error||'Pacer couldn’t save. Please try again.');
