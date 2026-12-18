@@ -24,7 +24,8 @@ Settings (environment):
                                                   runs on this computer
   PACER_ADMIN_TOKEN, AGENT_MAIL_ADMIN_TOKEN       Admin tokens; asked for if unset and this is a terminal
 
-Exit codes: 0 done; 1 refused, nothing changed; 2 bad command or settings;
+Exit codes: 0 done; 1 refused, nothing changed, or an uncertain add was undone (the
+message says which); 2 bad command or settings;
 3 the services now differ or may differ (the message says how, and what to run next).`;
 
 const EXIT = { done: 0, refused: 1, usage: 2, differ: 3 };
