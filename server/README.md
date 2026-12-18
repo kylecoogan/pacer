@@ -55,12 +55,12 @@ Each member has one name in Pacer and in agent-mail. `admin.cjs` changes both at
 node server/admin.cjs add <name>      # adds the member and prints a Pacer token and an agent-mail token
 node server/admin.cjs rotate <name>   # replaces both member tokens and prints the new ones; lets a revoked member back in
 node server/admin.cjs revoke <name>   # stops both member tokens; the member stays in both services
-node server/admin.cjs remove <name>   # removes the member from both services
+node server/admin.cjs remove <name>   # removes the member from both services and deletes their Pacer snapshot
 ```
 
-Set `PACER_SYNC_URL` and `AGENT_MAIL_URL` to the two services. Set `PACER_ADMIN_TOKEN` and `AGENT_MAIL_ADMIN_TOKEN` to the admin tokens, or leave them unset and type them at the hidden prompt. The command never takes a token on the command line and never prints an admin token. It prints each member token once, on standard output.
+Set `PACER_SYNC_URL` and `AGENT_MAIL_URL` to the two services. Each must use `https`, unless it runs on this computer, so that no admin token crosses the network in the clear. The command checks both addresses before it asks for a token or sends anything, and it never follows a redirect. Set `PACER_ADMIN_TOKEN` and `AGENT_MAIL_ADMIN_TOKEN` to the admin tokens, or leave them unset and type them at the hidden prompt. The command never takes a token on the command line and never prints an admin token. It prints each member token once, on standard output.
 
-A new member's name must suit both services: 1 to 32 lowercase letters, digits, `_` or `-`, starting with a letter or digit, with no dots, and not `team` or `agent-mail` (agent-mail keeps those). `rotate`, `revoke` and `remove` accept any name either service allows, so they can clear up any member. The command checks the name, then reads both member lists to check that both services answer and accept their admin tokens. It changes neither service unless all of these pass.
+A new member's name must suit both services: 1 to 32 lowercase letters, digits, `_` or `-`, starting with a letter or digit, with no dots, and not `team` or `agent-mail` (agent-mail keeps those). `rotate`, `revoke` and `remove` accept any name either service allows, so they can clear up any member. If only Pacer has the member and agent-mail does not accept the name, `rotate` changes nothing. The command checks the name, then reads both member lists to check that both services answer and accept their admin tokens. It changes neither service unless all of these pass.
 
 Pacer changes first, then agent-mail. If agent-mail then refuses:
 
@@ -69,13 +69,13 @@ Pacer changes first, then agent-mail. If agent-mail then refuses:
 | `add` | The member is taken out of Pacer again, so neither service changes. If that also fails, the command says the member may still be in Pacer |
 | `rotate` | The new Pacer token is printed, and the agent-mail token is unchanged. Run `rotate` again to replace both |
 | `revoke` | The Pacer token no longer works, and the agent-mail token is unchanged. Run `revoke` again to finish |
-| `remove` | The member is out of Pacer and still in agent-mail. Run `remove` again to finish |
+| `remove` | The member and their snapshot are out of Pacer, and the member is still in agent-mail. Run `remove` again to finish |
 
-A change whose reply is lost (no answer, a timeout, or a reply that is not the service's JSON) may have been made. Then `add` takes the member out of both services, ignoring a service that does not have them; the other commands exit 3, say the change may have been made, and name the command to run again. A rotated, revoked or removed token cannot be brought back, so those three are finished rather than undone. Running `revoke` or `remove` again is safe.
+Only a 4xx with the service's own JSON error counts as a refusal. After any other failure (no answer, a timeout, a 5xx, a 408, a redirect or a web page) the change may have been made. Then `add` takes the member out of each service that may have added them. If a service does not have the member yet, the lost add could still arrive, so `add` exits 3 and says to run it again. The other commands exit 3, say the change may have been made, and name the command to run again. A rotated, revoked or removed token cannot be brought back, so those three are finished rather than undone. Running `revoke` or `remove` again is safe.
 
 After `revoke`, the member is still registered in both services, with their Pacer snapshot and their mail, and no one holds a working token. Pacer deletes the token. agent-mail has no revoke of its own, so the command replaces the token there and throws the new one away without showing it. agent-mail does not record this as a revoke: its member list looks the same, and the command cannot tell whether a member was revoked there before. Running `revoke` again is harmless. If the member is missing from one service, the command stops the token in the other and says so.
 
-To let a revoked member back in, run `rotate`. It prints new tokens for both services and keeps the snapshot and mail. `rotate` also adds a member to agent-mail if only Pacer has them.
+To let a revoked member back in, run `rotate`. It prints new tokens for both services and keeps the snapshot and mail. `rotate` also adds a member to agent-mail if only Pacer has them, which repairs a half-registered member without losing their snapshot.
 
 Exit codes: 0 done; 1 refused, nothing changed; 2 a bad command, name or setting, nothing changed; 3 the two services now differ or may differ, and the message says how and what to run next.
 
@@ -101,7 +101,7 @@ To try it by hand, set `PACER_ADMIN_TOKEN` to a made-up value and run `node serv
 
 The admin command's tests (`tests/server/admin-both.test.cjs`) run against a small stand-in for agent-mail's admin API. To run them against agent-mail itself, set `AGENT_MAIL_DIR` to a clone of agent-mail with its dependencies installed. The tests then start it with `wrangler dev` on this computer, which needs no Cloudflare account. CI uses the stand-in only.
 
-Last run against agent-mail itself: 2026-12-18, agent-mail `team-mode` at commit `f11eafc`, on Windows with Node 24. In PowerShell, `$env:AGENT_MAIL_DIR = '<agent-mail clone>'; node --test tests/server/admin-both.test.cjs` passed all 24 tests.
+Last run against agent-mail itself: 2026-12-18, agent-mail `team-mode` at commit `f11eafc`, on Windows with Node 24. In PowerShell, `$env:AGENT_MAIL_DIR = '<agent-mail clone>'; node --test tests/server/admin-both.test.cjs` passed all 40 tests.
 
 ## Deploy
 
