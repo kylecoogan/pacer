@@ -2,6 +2,7 @@
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
 const {plan,handoff,names,reasons}=require('./agent-advice.cjs');
+const {ask,answered}=require('./refresh-request.cjs');
 const {memberName}=require('../team/team-rules.cjs');
 const usage=`Pacer · Local budget checks
 
@@ -18,7 +19,13 @@ const usage=`Pacer · Local budget checks
 --locked keeps the requested provider. --available restricts the choices further.
 Worker counts are recommendations for a new batch. Pacer never spawns agents,
 consumes a banked reset, or grants permission to use another account.
-No live provider requests. Open Pacer Preview to refresh the local report.
+
+Old or missing readings: plan asks the running Pacer app for a new reading and waits up
+to 20 seconds for it. Add --no-wait to answer at once. If no new reading comes, the
+answer is verify with the last known numbers, their age and a problem code. Check again
+in a minute. Until then, keep new work small and say how old the numbers are. Never ask
+the user to open Pacer or to refresh. Only the reason sign-in needs the user: their
+sign-in to the provider has expired, and the message says where to sign in again.
 
 Team mode: pacer team shows every member's numbers and when they were last updated.
 plan --member gives the usual advice about a teammate, unattended and locked to the
@@ -40,7 +47,12 @@ JSON fields (every result has version: 1; times are ISO strings, ages in seconds
   plan --json: mode, requested, asOf, provider, action, workers, recheckAt, reason,
     message, alternatives, handoff, and providers[]: name, state, reasons, asOf,
     weekLeft, todayLeft, budget, estimated, dayEnds, resetAt, recheckAt, aheadBy,
-    session, fable, banked. plan --member adds member, reportedAt, stale, source.
+    session, fable, banked, old, lastKnown, lastAttempt. Also old (true when there is
+    no current reading), lastKnown (weekLeft, todayLeft, budget, aheadBy, resetAt,
+    session and fable, each with asOf and ageSeconds; never capacity), problem (why
+    there is no current reading, or null) and refresh (outcome and waitedSeconds, when
+    plan asked for a new reading). lastAttempt is the app's latest check: at, state,
+    reason. plan --member adds member, reportedAt, stale, source.
   team --json: source (server or cache), fetchedAt, ageSeconds, members[]: name,
     reportedAt, ageSeconds, stale, handoff (their setting), providers[]: name,
     state (stale when stale), lastState, weekLeft, todayLeft, budget, resetAt,
@@ -71,6 +83,7 @@ function parse(args){
   if(flags.has(arg))throw Error('An option was supplied more than once.');
   flags.add(arg);
   if(['--json','--locked'].includes(arg)){options[arg.slice(2)]=true;continue}
+  if(arg==='--no-wait'){options.noWait=true;continue}
   if(arg==='--include-self'){options.includeSelf=true;continue}
   const text=args[++i];
   if(arg==='--provider')options.provider=provider(text);
@@ -88,13 +101,45 @@ function parse(args){
  if(options.member&&options.mode==='interactive')throw Error('Advice about a team member is always for unattended work.');
  return options;
 }
-function read(file){
- try{
-  const stat=fs.lstatSync(file);
-  if(!stat.isFile()||stat.size>32768)return null;
-  const value=JSON.parse(fs.readFileSync(file,'utf8'));
-  return value?.preferences?.enabled===true?value:null;
- }catch{return null}
+const pause=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);
+// The app replaces the report about every 15 seconds, and Windows can refuse a read during that moment.
+function load(file){
+ for(let tries=3;;pause(40)){
+  tries--;
+  try{
+   const stat=fs.lstatSync(file);
+   if(!stat.isFile()||stat.size>32768)return {report:null,problem:'report-unreadable'};
+   const value=JSON.parse(fs.readFileSync(file,'utf8'));
+   return value?.preferences?.enabled===true?{report:value}:{report:null,problem:value?.disabled===true?'agent-access-off':'report-unreadable'};
+  }catch(error){
+   if(tries<1)return {report:null,problem:error.code==='ENOENT'?'report-missing':['EACCES','EPERM'].includes(error.code)?'report-not-allowed':'report-unreadable'};
+  }
+ }
+}
+const maxWait=20000,ackWait=2000;
+// Reasons a new reading can clear. The others are about the plan or the allowed providers.
+const renewable=['no-report','no-current-reading','week-unknown','reset-pending','sign-in','fable-unverified','five-hour-unverified'];
+// The answer, after asking the running app for a new reading when the numbers are old or missing. The app may be
+// closed: without a sign of it in 2 seconds, the old answer stands.
+async function current(file,decide,providers){
+ const dir=path.dirname(file),started=Date.now(),look=()=>{const {report,problem}=load(file);return decide(report,problem)};
+ let found=look();
+ if(!renewable.includes(found.answer.reason))return found;
+ const at=ask({dir,providers:providers(found.answer),now:started});
+ const finish=outcome=>{
+  found.answer.refresh={outcome,waitedSeconds:Math.round((Date.now()-started)/1000)};
+  return found;
+ };
+ if(at===null)return finish('not-allowed');
+ while(true){
+  await new Promise(r=>setTimeout(r,200));
+  const state=answered(dir,at);
+  found=look();
+  if(!renewable.includes(found.answer.reason))return finish('updated');
+  if(state==='done')return finish('no-new-reading');
+  if(!state&&Date.now()-started>ackWait)return finish('app-not-answering');
+  if(Date.now()-started>maxWait)return finish('timed-out');
+ }
 }
 const pct=n=>n==null?'unknown':n+'%';
 const when=iso=>iso?new Date(iso).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'}):'unknown';
@@ -143,16 +188,23 @@ function main(argv){
   return require('./agent-team.cjs').memberCommand(options);
  }
  const file=process.env.PACER_STATUS_FILE||path.join(os.homedir(),'.pacer','agent-status.local.json');
- const report=read(file);
  if(cmd==='hook'){
+  // The hook runs at every prompt, so it never asks for a reading or waits for one.
+  const {report}=load(file);
   // A hook may include the entire user prompt. Drain, never parse or retain it.
   if(!process.stdin.isTTY)process.stdin.resume();
   const msg=context(report,options.host,now,options);
   if(msg)console.log(JSON.stringify(msg));
   return 0;
  }
- const answer=plan(report,options,now);
- if(options.json)console.log(JSON.stringify(cmd==='plan'?{...answer,handoff:handoff(report,options,now).handoff}:answer));
+ const decide=(report,problem)=>{const at=Date.now();return {answer:plan(report,{...options,problem},at),handoff:handoff(report,options,at).handoff}};
+ const show=found=>print(cmd,options,found);
+ if(cmd!=='plan'||options.noWait){const {report,problem}=load(file);return show(decide(report,problem))}
+ const allowed=n=>!options.available||options.available.includes(n);
+ return current(file,decide,answer=>answer.requested?[answer.requested]:answer.provider?[answer.provider]:names.filter(allowed)).then(show);
+}
+function print(cmd,options,{answer,handoff}){
+ if(options.json)console.log(JSON.stringify(cmd==='plan'?{...answer,handoff}:answer));
  else{
   for(const p of answer.providers)console.log(summary(p));
   if(cmd==='plan'||!answer.asOf)console.log(answer.action.toUpperCase()+' · '+answer.message+
@@ -161,7 +213,7 @@ function main(argv){
  }
  return answer.asOf?0:3;
 }
-// main returns an exit code, or a promise of one for team commands, which call the team server.
+// main returns an exit code, or a promise of one: team commands call the team server, and plan can wait for a reading.
 function run(argv){
  const failed=error=>{if(argv[0]!=='hook'){console.error(error.message);process.exitCode=2}};
  try{

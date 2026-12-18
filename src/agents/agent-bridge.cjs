@@ -3,12 +3,21 @@ const path=require('node:path'),os=require('node:os'),fs=require('node:fs');
 const {linker}=require('./agent-links.cjs');
 const {report,publish}=require('./agent-export.cjs');
 const {limitMemory}=require('./limit-memory.cjs');
+const {ageLimit}=require('./agent-advice.cjs');
 const {validate}=require('../settings/setup.cjs');
+// A good reading answers agents until it is 15 minutes old or its week resets, whatever a later check did. Only an
+// expired sign-in overrides it. The row keeps the reading's own time, so its age still ends it.
+function keepReading(row,now){
+ const {last}=row;
+ if(['ready','signin','reset'].includes(row.state)||!last||last.weekLeft===null)return;
+ if(now<last.observedAt||now-last.observedAt>ageLimit||!(last.resetAt>now))return;
+ Object.assign(row,last,{state:'ready'});
+}
 // limitFile: where the memory of omitted limits is saved (the app passes its own data folder).
 function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),limitFile=path.join(home,'.pacer','limit-memory.local.json')}={}){
  const links=linker({home,node,cli}),file=path.join(home,'.pacer','agent-status.local.json');
  const selected=(settings,dashboard)=>dashboard.filter(d=>settings.providers.includes(d.name));
- // A temporarily omitted sublimit must not grant capacity (see limit-memory.cjs).
+ // Omitted limits and the last good reading are carried forward with their own times (see limit-memory.cjs).
  const limits=limitMemory({file:limitFile,seed:file});
  let publishError=false;
  // The full report for every provider Pacer reads, with omitted limits carried forward, whatever the
@@ -16,6 +25,7 @@ function create({home=os.homedir(),node=process.execPath,cli=path.join(__dirname
  function full(settings,dashboard,now=Date.now()){
   const next=report(selected(settings,dashboard),settings.agents,now);
   limits.carry(next.accounts,now);
+  for(const row of next.accounts)keepReading(row,now);
   return next;
  }
  // Call after every reading. Updates the memory of omitted limits that the agent report and the team snapshot

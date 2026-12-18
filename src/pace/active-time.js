@@ -1,7 +1,14 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.ActiveTime=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
- const HOUR=3600000,cache=new Map(),defaults={timezone:'America/Los_Angeles',startHour:8,endHour:24};
- function prefs(p={}){const s={...defaults,...p};if(!Number.isInteger(s.startHour)||!Number.isInteger(s.endHour)||s.startHour<0||s.endHour>24||s.startHour>s.endHour)throw new Error('Active hours must be whole hours from 0 to 24 with start before end.');new Intl.DateTimeFormat('en',{timeZone:s.timezone});return s;}
- function parts(t,p){let f=cache.get(p.timezone);if(!f){f=new Intl.DateTimeFormat('en-US',{timeZone:p.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'});cache.set(p.timezone,f);}const o={};for(const x of f.formatToParts(t))if(x.type!=='literal')o[x.type]=x.value;return {hour:Number(o.hour),day:o.year+'-'+o.month+'-'+o.day};}
+ const HOUR=3600000,QUARTER=900000,LIMIT=20000,cache=new Map(),zones=new Set(),defaults={timezone:'America/Los_Angeles',startHour:8,endHour:24};
+ function prefs(p={}){const s={...defaults,...p};if(!Number.isInteger(s.startHour)||!Number.isInteger(s.endHour)||s.startHour<0||s.endHour>24||s.startHour>s.endHour)throw new Error('Active hours must be whole hours from 0 to 24 with start before end.');if(!zones.has(s.timezone)){new Intl.DateTimeFormat('en',{timeZone:s.timezone});zones.add(s.timezone);}return s;}
+ // The local day and hour never change inside a 15-minute block of UTC, so each block is formatted once. Collectors
+ // ask for thousands of saved readings at a time; formatting each one held up their answers for over 10 seconds.
+ function parts(t,p){
+  let zone=cache.get(p.timezone);if(!zone)cache.set(p.timezone,zone={blocks:new Map()});
+  const block=Math.floor(t/QUARTER),known=zone.blocks.get(block);if(known)return {...known};
+  const value=format(t,p,zone);if(zone.blocks.size>=LIMIT)zone.blocks.clear();zone.blocks.set(block,value);return {...value};
+ }
+ function format(t,p,zone){let f=zone.format;if(!f){f=new Intl.DateTimeFormat('en-US',{timeZone:p.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'});zone.format=f;}const o={};for(const x of f.formatToParts(t))if(x.type!=='literal')o[x.type]=x.value;return {hour:Number(o.hour),day:o.year+'-'+o.month+'-'+o.day};}
  function segments(start,end,p,visit){
   // Pacific timezone offsets and transitions align to UTC hour boundaries. Non-hour-offset zones use 15-minute boundaries.
   const STEP=900000;for(let t=start;t<end;){const next=Math.min(end,(Math.floor(t/STEP)+1)*STEP),local=parts((t+next)/2,p);if(visit(t,next,local)===false)return;t=next;}

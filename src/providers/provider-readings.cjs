@@ -14,6 +14,14 @@ function failure(name,raw){
  if(name==='Claude'&&(raw.reader?.sessionRunning||raw.reader?.state==='starting'))return {state:'refreshing',reason:'The existing Claude reader is checking. Keeping the last successful reading.'};
  return {state:'error',reason:String(raw.access?.reason||raw.reader?.reason||'A complete, valid weekly reading has not arrived. Keeping the last successful reading.')};
 }
+// A short code for a failed check. The agent report and the attempt log use it instead of provider text.
+function failureCode(name,raw,next){
+ if(next.actionRequired==='sign-in'||raw?.actionRequired==='sign-in')return 'sign-in';
+ if(!raw)return 'no-answer';
+ if(next.state==='paused'||next.state==='refreshing')return next.state;
+ if(raw.error||raw.allowanceError)return 'read-failed';
+ return (raw.access?.status??raw.reader?.state)==='cached'?'cached-screen':'incomplete-reading';
+}
 // One complete successful provider response is the unit of replacement. Transport and
 // reader diagnostics are separate; they can never refresh or partially replace a reading.
 class Store{
@@ -68,7 +76,7 @@ class Store{
    if(this.history)pair.dashboard=this.history.enrich(name,schedule?source:raw,pair.dashboard,claudeSnapshot);
    if(schedule)for(const window of pair.dashboard.windows)Schedule.chart(name,window,schedule);
    this.good.set(name,copy(pair));this.collection.set(name,{state:name==='Claude'&&raw.reader?.sessionRunning?'refreshing':'connected',reason:'',attemptAt,receivedAt:new Date(now).toISOString()});}
-  else {const next=failure(name,raw),previous=this.collection.get(name);if(next.state==='refreshing'&&previous?.actionRequired)next.actionRequired=previous.actionRequired;this.collection.set(name,{...next,attemptAt,receivedAt:new Date(now).toISOString()});}
+  else {const next=failure(name,raw);next.code=failureCode(name,raw,next);const previous=this.collection.get(name);if(next.state==='refreshing'&&previous?.actionRequired)next.actionRequired=previous.actionRequired;this.collection.set(name,{...next,attemptAt,receivedAt:new Date(now).toISOString()});}
   return this.view(name,now);
  }
  view(name,now=Date.now()){
@@ -87,7 +95,7 @@ class Store{
    pair.model={...Models.off(name,collection.state,collection.reason),observedAt:saved.model.observedAt,manualResets};
    pair.dashboard.manualResets=copy(manualResets);
    pair.dashboard.status=collection.state;pair.dashboard.reason=collection.reason;
-   pair.dashboard.windows=pair.dashboard.windows.map(w=>({...w,numeric:false,status:collection.state}));
+   pair.dashboard.windows=pair.dashboard.windows.map(w=>({...w,numeric:false,status:collection.state,saved:{numeric:w.numeric,status:w.status}}));
   }
   pair.model.lastKnown=copy(saved.model);pair.model.collection=collection;
   pair.dashboard.collection=collection;pair.dashboard.windows=pair.dashboard.windows.map(w=>({...w,lastKnown:copy(w)}));

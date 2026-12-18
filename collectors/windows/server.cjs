@@ -9,7 +9,7 @@ const collector=automatic?new Collector({executable,profile}):null,REFRESH_MS=30
 const historyPath=path.join(__dirname,'readings.local.json'),settingsPath=path.join(__dirname,'notifications.local.json');
 const baselinePath=path.join(__dirname,'daily-baselines.local.json');
 const allowancePath=path.join(__dirname,'daily-allowances.local.json');
-let history=[],lastAttempt=null,lastSuccess=null,snapshot=null,error=null,inflight=null,lastAttemptMs=0,paused=false,notices=[],alertMemory={},settings=A.defaults;
+let history=[],lastAttempt=null,lastSuccess=null,snapshot=null,error=null,actionRequired,inflight=null,lastAttemptMs=0,paused=false,notices=[],alertMemory={},settings=A.defaults;
 try{history=JSON.parse(fs.readFileSync(historyPath,'utf8')).observations.map(P.validate);}catch(e){if(e.code!=='ENOENT')error='Local history could not be loaded. Restore a valid backup.';}
 try{const saved=JSON.parse(fs.readFileSync(settingsPath,'utf8'));settings=A.validateSettings(saved.settings);alertMemory=saved.memory||{};}catch{}
 let dailyBaselines=[];
@@ -23,7 +23,7 @@ saveAllowances();
 function state(){
  const groups=new Map();for(const row of history){const id=JSON.stringify([row.limitId,row.slot]);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(row);}
  const pace=[...groups.values()].map(rows=>{const p=P.analyze(rows,Date.now(),settings);return {...p,budget:Budget.display(p,{paused,error:error||allowanceError,history:rows,allocations:dailyAllowances}),display:Display.display(p,{paused,error,history:rows,baselines:dailyBaselines})};});
- return {automatic,resident,paused,refreshing:!!inflight,refreshSeconds:300,collectorRunning:Boolean(collector?.proc),lastAttempt,lastSuccess,error,snapshot,observations:history,dailyBaselines,dailyAllowances,allowanceError,notices,settings,pace};
+ return {automatic,resident,paused,refreshing:!!inflight,refreshSeconds:300,collectorRunning:Boolean(collector?.proc),lastAttempt,lastSuccess,error,actionRequired,snapshot,observations:history,dailyBaselines,dailyAllowances,allowanceError,notices,settings,pace};
 }
 function active(){const now=Date.now();for(const [id,at]of clients)if(now-at>LEASE_MS)clients.delete(id);return clients.size>0;}
 function saveSettings(){fs.writeFileSync(settingsPath,JSON.stringify({settings,memory:alertMemory},null,2));}
@@ -32,8 +32,8 @@ async function refresh(){
  inflight=(async()=>{try{
   const next=await collector.read(),rows=P.parseImport(next);if(!rows.length)throw new Error('Official quota response contained no valid allowance windows.');for(const row of rows)row.source='official app-server automatic';
   const alerts=A.decideAlerts(history,rows,settings,alertMemory);alertMemory=alerts.memory;notices.push(...alerts.notices);notices=notices.slice(-30);
-  history.push(...rows);saveBaselines();saveAllowances();history=history.slice(-5000);fs.writeFileSync(historyPath,JSON.stringify({version:1,observations:history},null,2));saveSettings();snapshot=next;lastSuccess=next.observedAt;error=null;
- }catch(e){error=e.message;}})();try{await inflight;}finally{inflight=null;}
+  history.push(...rows);saveBaselines();saveAllowances();history=history.slice(-5000);fs.writeFileSync(historyPath,JSON.stringify({version:1,observations:history},null,2));saveSettings();snapshot=next;lastSuccess=next.observedAt;error=null;actionRequired=undefined;
+ }catch(e){error=e.message;actionRequired=e.actionRequired;}})();try{await inflight;}finally{inflight=null;}
 }
 const files={'/':'index.html','/index.html':'index.html','/style.css':'style.css','/app.js':'app.js','/pacing.js':'pacing.js','/active-time.js':'active-time.js','/pace-display.js':'pace-display.js','/budget-display.js':'budget-display.js'};
 const json=(res,status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body));};
