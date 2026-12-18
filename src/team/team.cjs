@@ -13,6 +13,7 @@
 // const t = team({ home });             // home defaults to the user's profile folder
 // t.readSettings() / t.saveSettings({ enabled, server, member })
 // t.token.save(token) / t.token.read() / t.token.clear()   // throws code 'unsupported' off Windows
+// await t.token.saveAsync(token) / await t.token.readAsync() // the same without blocking (the desktop app)
 // t.cache.read(server) / t.cache.write({ server, fetchedAt, serverTime, members })
 // t.connect()                           // a sync client for the saved settings and token; throws code 'not_configured'
 // buildSnapshot({ report, history })    // the body to send with client.sendSnapshot(member, snapshot)
@@ -69,7 +70,7 @@ function buildSnapshot({report,history=[]}){
  if(report?.version!==1||!Number.isSafeInteger(report.updatedAt))throw Error('Build the snapshot from a current agent report.');
  if(!Array.isArray(history))throw Error('History must be a list.');
  const snapshot={version:snapshotVersion,reportedAt:new Date(report.updatedAt).toISOString(),data:{report,history}};
- if(Buffer.byteLength(JSON.stringify(snapshot))>snapshotLimit)throw Error('The snapshot is over 64 KB. Send less history.');
+ if(Buffer.byteLength(JSON.stringify(snapshot))>snapshotLimit)throw Object.assign(Error('The snapshot is over 64 KB. Send less history.'),{code:'too_large'});
  return snapshot;
 }
 // Turning team mode on installs or updates the `pacer` command with everything team commands need,

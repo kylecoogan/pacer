@@ -1,5 +1,5 @@
 import React,{useEffect,useState,useRef} from 'react';
-import {ArrowLeft,Check,CheckCircle2,CircleAlert,LoaderCircle,TriangleAlert,Clock3,SlidersHorizontal,Bot,Keyboard} from 'lucide-react';
+import {ArrowLeft,Check,CheckCircle2,CircleAlert,LoaderCircle,TriangleAlert,Clock3,SlidersHorizontal,Bot,Keyboard,Users} from 'lucide-react';
 import {Providers,Hours,Distribution} from './setup-controls.jsx';
 import {PaceSettings} from './guide-choice.jsx';
 import {mode,choose as choosePace,customize} from '../pace-guide.cjs';
@@ -7,6 +7,7 @@ import {Onboarding} from './onboarding.jsx';
 import {Brand,BackToSettings,names} from '../shared/shared.jsx';
 import {ShortcutSettings} from './shortcut-settings.jsx';
 import {AgentSettings} from './agent-settings.jsx';
+import {TeamSettings,teamIssue} from './team-settings.jsx';
 import './welcome.css';
 // Compare what a save would change. Order and unused agent permissions do not count.
 function editable({providers,schedule:s,agents,shortcuts}){
@@ -24,7 +25,12 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
   if(direct)target?.scrollIntoView({block:'center'});
  },[]);
  const first=!initial.completed,info=initial.agentInfo||{};
- const [page,setPage]=useState(['agents','shortcuts'].includes(initial.page)?initial.page:'usage');
+ // Team settings live outside this form's saved settings. The token is typed here and never sent back.
+ const teamPage=!!initial.team&&!phone&&!preview;
+ const [team,setTeam]=useState(()=>({enabled:false,server:'',member:'',hasToken:false,...initial.team,token:''}));
+ const teamChanged=teamPage&&(team.enabled!==!!initial.team.enabled||team.server.trim()!==(initial.team.server||'')||
+  team.member.trim()!==(initial.team.member||'')||!!team.token.trim());
+ const [page,setPage]=useState(['agents','shortcuts'].includes(initial.page)||teamPage&&initial.page==='team'?initial.page:'usage');
  const [shortcuts,setKeys]=useState(initial.shortcuts||{peek:'',toggle:''});
  const [recording,busy]=useState(false);
  const [keyError,warnKeys]=useState('');
@@ -59,7 +65,7 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
  function back(){
   if(submitted.current)return;
   place.current=scroll.current.scrollTop;
-  onBack({changed:recording||editable({providers,schedule,agents,shortcuts})!==editable(initial)});
+  onBack({changed:recording||teamChanged||editable({providers,schedule,agents,shortcuts})!==editable(initial)});
  }
  const update=patch=>{saveAgents(a=>({...a,...patch}));setProblem('')};
  function changePage(next){
@@ -96,7 +102,8 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
   providers:!providers.length?'Select at least one provider.':'',
   hours:schedule.startHour>=schedule.endHour?'Choose an end time after the start.':'',
   week:!schedule.weekdayWeights.some(w=>w>0)?'Give at least one day a budget.':'',
-  agents:agents.enabled&&!agents.allowed.some(n=>providers.includes(n))?'Allow a selected provider in Local agents.':''
+  agents:agents.enabled&&!agents.allowed.some(n=>providers.includes(n))?'Allow a selected provider in Local agents.':'',
+  team:teamPage?teamIssue(team):''
  };
  const invalid=recording?(phone?'Choose how to use this key or cancel.':'Finish choosing a shortcut or press Escape.'):Object.values(issues).find(Boolean)||keyError||'';
  const sameLinks=agents.enabled===initial.agents?.enabled&&agents.alerts===initial.agents?.alerts&&
@@ -119,7 +126,9 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
   e.preventDefault();if(invalid||submitted.current)return;
   submitted.current=true;setSaving(true);setProblem('');
   try{
-   const response=preview?await call('finish'):await call('save',{providers,schedule,agents,shortcuts});
+   // A team problem (a refusal from the server) is retried by saving again, even with nothing changed.
+   const teamInput=teamChanged||teamPage&&team.problem?{team:{enabled:team.enabled,server:team.server.trim(),member:team.member.trim(),token:team.token.trim()}}:{};
+   const response=preview?await call('finish'):await call('save',{providers,schedule,agents,shortcuts,...teamInput});
    if(response?.saved)return;
    setProblem(response?.error||'Pacer couldn’t save. Please try again.');
   }catch{setProblem('Pacer couldn’t save. Please try again.')}
@@ -135,6 +144,7 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
     <button type="button" id="usage-page" aria-pressed={page==='usage'} onClick={()=>changePage('usage')}><SlidersHorizontal/>Usage & pace</button>
     <button type="button" id="agents-page" aria-pressed={page==='agents'} onClick={()=>changePage('agents')}><Bot/>Local agents{agents.enabled&&<i/>}</button>
     <button type="button" id="shortcuts-page" aria-pressed={page==='shortcuts'} onClick={()=>changePage('shortcuts')}><Keyboard/>Shortcuts</button>
+    {teamPage&&<button type="button" id="team-page" aria-pressed={page==='team'} onClick={()=>changePage('team')}><Users/>Team{team.enabled&&<i/>}</button>}
    </nav>
   </header>
   <main ref={scroll}>
@@ -149,12 +159,13 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
      <Hours {...{schedule,revise}}/>
      <Distribution weights={schedule.weekdayWeights} update={weekdayWeights=>revise({weekdayWeights})}/>
     </>:<Hours schedule={schedule} revise={revise} zoneOnly/>}
-   </>:page==='shortcuts'?<Keys call={call} preview={preview} value={shortcuts} mac={initial.platform==='darwin'} change={next=>{setKeys(next);setProblem('')}} busy={busy} warn={warnKeys}/>:<AgentSettings {...{agents,providers,info,update,preview}}/>}
+   </>:page==='team'?<TeamSettings team={team} change={patch=>{setTeam(t=>({...t,...patch}));setProblem('')}} handoff={agents.handoff} update={update}/>
+   :page==='shortcuts'?<Keys call={call} preview={preview} value={shortcuts} mac={initial.platform==='darwin'} change={next=>{setKeys(next);setProblem('')}} busy={busy} warn={warnKeys}/>:<AgentSettings {...{agents,providers,info,update,preview}}/>}
   </main>
   <footer className="line">
    <span id="notice" role="status" className={problem?'error':invalid?'attention':''}>
     {problem?<TriangleAlert/>:invalid?<CircleAlert/>:waiting.length?<Clock3/>:<CheckCircle2/>}
-    {problem||invalid||(phone?(sameLinks?'Changes apply on your computer.':!agents.enabled&&initial.agents?.enabled?'Saving disconnects Pacer from your local agents.':agents.enabled?'Saving updates agent instructions and hooks on your computer.':'Changes apply on your computer.'):page==='agents'?(agents.enabled?changes||'Only the local Pacer command will be installed.':initial.agents?.enabled?'Saving will unlink your agents and remove the Pacer command.':'Local agent access is off.'):page==='shortcuts'?changes||'Shortcuts are optional. Change them anytime.':changes||message)}
+    {problem||invalid||(phone?(sameLinks?'Changes apply on your computer.':!agents.enabled&&initial.agents?.enabled?'Saving disconnects Pacer from your local agents.':agents.enabled?'Saving updates agent instructions and hooks on your computer.':'Changes apply on your computer.'):page==='agents'?(agents.enabled?changes||'Only the local Pacer command will be installed.':initial.agents?.enabled?'Saving will unlink your agents and remove the Pacer command.':'Local agent access is off.'):page==='team'?(team.enabled?(initial.team?.enabled?'Saving updates your team settings.':'Saving turns on team mode and installs the Pacer command.'):initial.team?.enabled?'Saving turns off team mode. Pacer stops sending your usage.':'Team mode is off.'):page==='shortcuts'?changes||'Shortcuts are optional. Change them anytime.':changes||message)}
    </span>
    <button type="button" id="cancel" disabled={saving} className="secondary" onClick={cancel}>Cancel</button>
    <button type="submit" id="save" className="primary" disabled={!!invalid||saving}>
