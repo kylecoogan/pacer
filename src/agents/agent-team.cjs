@@ -9,6 +9,7 @@ const skew=5*60000;
 function exit(code,message){const e=Error(message);e.exit=code;return e}
 function ago(ms){
  if(!Number.isFinite(ms))return 'never';
+ if(ms<=-60000)return 'clock '+Math.floor(-ms/60000)+' min ahead';
  const minutes=Math.floor(Math.max(0,ms)/60000);
  if(minutes<1)return 'just now';
  if(minutes<120)return minutes+' min ago';
@@ -92,7 +93,8 @@ async function memberCommand(options,{home}={}){
   const result=handoff(m.report,advice,m.at);
   let answer=result.answer;
   if(m.stale)answer={...answer,action:'verify',workers:0,recheckAt:null,reason:'stale-data',
-   message:options.member+'’s numbers were last updated '+ago(m.age)+'. Check with them before handing off.'};
+   message:m.age<0?options.member+'’s clock is '+Math.ceil(-m.age/60000)+' min ahead of this computer’s, more than the 5 minutes allowed, so their numbers cannot be dated. Check with them before handing off.':
+    options.member+'’s numbers were last updated '+ago(m.age)+'. Check with them before handing off.'};
   const output={...answer,handoff:!m.stale&&result.handoff,member:options.member,reportedAt:iso(m.reportedAt),stale:m.stale,source:data.source};
   if(options.json)console.log(JSON.stringify(output));
   else{

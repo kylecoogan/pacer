@@ -19,8 +19,9 @@ function tempHome(t){
  return home;
 }
 function pacer(home,...args){
+ const env=typeof args[0]==='object'?args.shift():{};
  const r=spawnSync(process.execPath,[path.join(app,'agents','agent-cli.cjs'),...args],{cwd:home,encoding:'utf8',timeout:60000,windowsHide:true,
-  env:{...process.env,HOME:home,USERPROFILE:home,PACER_STATUS_FILE:path.join(home,'.pacer','agent-status.local.json')}});
+  env:{...process.env,HOME:home,USERPROFILE:home,PACER_STATUS_FILE:path.join(home,'.pacer','agent-status.local.json'),...env}});
  return {status:r.status,stdout:r.stdout,stderr:r.stderr,json:()=>JSON.parse(r.stdout)};
 }
 async function call(server,method,route,token,body){
@@ -58,6 +59,7 @@ async function seededTeam(t){
   dave:report(now,{claude:{todayLeft:0},prefs:{whenSpent:'solo',handoff:'proceed-slow-or-solo'}}),
   erin:report(now,{prefs:{allowed:['Codex']}}),
   frank:report(now-20*60000),
+  hal:report(now,{claude:{todayLeft:0},prefs:{handoff:'proceed-slow-or-solo'}}),
  };
  for(const [name,data] of Object.entries(members))await send(server,name,await addMember(server,name),data);
  await addMember(server,'gina');
@@ -122,6 +124,8 @@ test('plan --member gives the usual advice about a teammate with a handoff answe
  assert.deepEqual([carol.action,carol.handoff],['slow',false],'carol takes handoffs only on proceed');
  const dave=ask('dave','--provider','Claude');
  assert.deepEqual([dave.action,dave.handoff],['solo',true],'dave accepts proceed, slow or solo');
+ const hal=ask('hal','--provider','Claude');
+ assert.deepEqual([hal.action,hal.handoff],['pause',false],'pause is never a handoff, whatever the setting');
  const erin=ask('erin','--provider','Claude');
  assert.deepEqual([erin.action,erin.reason,erin.handoff],['verify','excluded',false],'outside erin’s allow-list');
  const frank=ask('frank','--provider','Claude');
@@ -139,7 +143,7 @@ test('pacer team shows every member, and offline it shows the cached numbers wit
  assert.equal(live.status,0,live.stderr);
  const data=live.json();
  assert.equal(data.source,'server');
- assert.deepEqual(data.members.map(m=>m.name),['alice','bob','carol','dave','erin','frank','gina']);
+ assert.deepEqual(data.members.map(m=>m.name),['alice','bob','carol','dave','erin','frank','gina','hal']);
  const bob=data.members.find(m=>m.name==='bob');
  assert.deepEqual(bob.providers.map(p=>[p.name,p.state,p.weekLeft,p.todayLeft,p.budget]),[['Claude','ready',60,10,15],['Codex','ready',60,10,15]]);
  assert.ok(bob.providers[0].resetAt&&bob.reportedAt&&bob.ageSeconds>=0);
@@ -288,4 +292,39 @@ test('an update replaces the command files that earlier versions copied directly
  assert.match(fs.readFileSync(bin,'utf8'),/agents\\agent-cli\.cjs/);
  const manifest=JSON.parse(fs.readFileSync(path.join(home,'.pacer','links.local.json'),'utf8'));
  assert.deepEqual([manifest.agents,manifest.team],[true,true]);
+});
+
+test('a protected-storage failure is reported as such, never as a missing token',{skip:!windows},t=>{
+ const home=tempHome(t),tm=team({home});
+ tm.saveSettings({enabled:true,server:'https://team.example',member:'alice'});
+ tm.token.save('made-up-member-token-abc123');
+ // After Node starts, point Windows PowerShell at a folder without it, as if it were blocked or missing.
+ const broken={SystemRoot:path.join(home,'no-windows')},preload=path.join(home,'no-powershell.cjs');
+ fs.writeFileSync(preload,'process.env.SystemRoot='+JSON.stringify(broken.SystemRoot)+';\n');
+ const r=pacer(home,{NODE_OPTIONS:'--require '+JSON.stringify(preload)},'team');
+ assert.equal(r.status,4);
+ assert.match(r.stderr,/protected storage could not be used/);
+ assert.doesNotMatch(r.stderr,/No team token|made-up-member-token/);
+ const saved=process.env.SystemRoot;
+ process.env.SystemRoot=broken.SystemRoot;
+ try{assert.throws(()=>tm.token.read(),e=>e.code==='secure_store'&&!e.message.includes('made-up'))}
+ finally{process.env.SystemRoot=saved}
+});
+
+test('a snapshot from a clock up to 5 minutes ahead counts as just reported; further ahead it is stale',{skip:!windows},async t=>{
+ // The server refuses snapshots more than 5 minutes ahead, so this team data comes from the cache.
+ const gone=await spawnServer({adminToken});
+ const home=tempHome(t),tm=join(home,gone,'made-up-member-token-zzz');
+ await gone.stop();
+ const now=Date.now(),entry=(name,at)=>({name,snapshot:{...buildSnapshot({report:report(at)}),receivedAt:new Date(now).toISOString()}});
+ tm.cache.write({server:tm.readSettings().server,fetchedAt:now,serverTime:new Date(now).toISOString(),
+  members:[entry('hank',now+2*60000),entry('ivy',now+10*60000)]});
+ const ask=name=>{const r=pacer(home,'plan','--json','--member',name,'--provider','Claude');assert.equal(r.status,0,r.stderr);return r.json()};
+ const hank=ask('hank');
+ assert.deepEqual([hank.action,hank.handoff,hank.stale],['proceed',true,false]);
+ const ivy=ask('ivy');
+ assert.deepEqual([ivy.action,ivy.reason,ivy.handoff,ivy.stale],['verify','stale-data',false,true]);
+ assert.match(ivy.message,/clock is 10 min ahead/);
+ assert.doesNotMatch(ivy.message,/just now/);
+ assert.match(pacer(home,'--help').stdout,/up to 5 minutes ahead/);
 });

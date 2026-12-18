@@ -162,7 +162,13 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
    }
    if(hasGuide&&hasHook)connected.push(key);else changed.push(key);
   }
-  return {installed:!!info.launcher&&info.launcher===digest(read(bin)),connected,changed};
+  return {installed:linked(info),connected,changed};
+ }
+ // Agent access is linked: the command is Pacer's own and was installed for agents, not only for team mode.
+ // The agent report is published only while this holds, so a disconnect revokes it even when team mode
+ // keeps the command.
+ function linked(info=parse(read(manifest))){
+  return info.agents!==false&&!!info.launcher&&info.launcher===digest(read(bin));
  }
  // enabled links the agent profiles. The command is installed while agent access or team mode needs it.
  // team defaults to the saved team-mode choice. keepCommand leaves an installed command exactly as it is.
@@ -282,7 +288,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   const enabled=!!saved&&previous.agents!==false&&!!previous.launcher;
   return configure(Object.keys(profiles),Object.values(profiles).some(p=>p?.group),enabled,{team:on});
  }
- return {detected,configure,team,bin,status,installed:()=>{const info=parse(read(manifest));return !!info.launcher&&info.launcher===digest(read(bin))},
+ return {detected,configure,team,bin,status,installed:()=>linked(),
   // Team mode keeps the command after agent access is disconnected.
   disconnect:()=>configure([],false,false,{keepCommand:true})};
 }

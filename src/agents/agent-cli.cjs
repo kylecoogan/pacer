@@ -23,7 +23,8 @@ plan --member gives the usual advice about a teammate, unattended and locked to 
 provider, with their own preferences, plus handoff: true when their handoff setting
 accepts the answer. plan --json for your own plan also carries handoff.
 Numbers more than 15 minutes old by this computer's clock are stale: the advice is
-verify and handoff is false. Clocks on different computers can differ.
+verify and handoff is false. Clocks on different computers can differ: numbers from a
+clock up to 5 minutes ahead count as just reported; further ahead they are stale.
 Offline, team commands use the last team data seen, with its age.
 
 Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
