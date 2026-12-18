@@ -6,30 +6,34 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createSyncHandler, MemoryStore } = require('./sync-core.cjs');
 
-// Read at most this much of a request; the handler refuses anything over its own, smaller limit.
-const readCap = 1024 * 1024;
+// The body as a web stream the handler can stop reading at its size limit. Cancelling it discards the
+// rest of the upload instead of destroying the socket, so the client still receives the answer.
+function bodyStream(incoming) {
+  return new ReadableStream({
+    start(controller) {
+      incoming.on('data', chunk => {
+        controller.enqueue(new Uint8Array(chunk));
+        if (controller.desiredSize <= 0) incoming.pause();
+      });
+      incoming.on('end', () => { try { controller.close(); } catch { /* already cancelled */ } });
+      incoming.on('error', error => { try { controller.error(error); } catch { /* already cancelled */ } });
+    },
+    pull() { incoming.resume(); },
+    cancel() {
+      incoming.removeAllListeners('data');
+      incoming.resume();
+    },
+  }, { highWaterMark: 4 });
+}
 
 function toRequest(incoming, origin) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    incoming.on('data', chunk => {
-      size += chunk.length;
-      if (size <= readCap) chunks.push(chunk);
-    });
-    incoming.on('error', reject);
-    incoming.on('end', () => {
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(incoming.headers)) {
-        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
-      }
-      const hasBody = !['GET', 'HEAD'].includes(incoming.method);
-      // An oversized body is passed on truncated with its true length, so the handler refuses it.
-      if (size > readCap) headers.set('content-length', String(size));
-      resolve(new Request(new URL(incoming.url, origin), {
-        method: incoming.method, headers, body: hasBody ? Buffer.concat(chunks) : undefined,
-      }));
-    });
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(', ') : value);
+  }
+  const hasBody = !['GET', 'HEAD'].includes(incoming.method);
+  return new Request(new URL(incoming.url, origin), {
+    method: incoming.method, headers, body: hasBody ? bodyStream(incoming) : undefined, duplex: 'half',
   });
 }
 
@@ -42,7 +46,15 @@ async function startServer({ adminToken, port = 0 } = {}) {
   const handle = createSyncHandler({ store: new MemoryStore(), adminToken });
   const server = http.createServer(async (incoming, outgoing) => {
     try {
-      const response = await handle(await toRequest(incoming, 'http://127.0.0.1'));
+      const request = toRequest(incoming, 'http://127.0.0.1');
+      const response = await handle(request);
+      if (!incoming.complete) {
+        // A refused body may still be arriving. Discard the rest so the client can read the answer, and
+        // drop a client that is still sending 10 seconds later.
+        if (request.body && !request.body.locked) request.body.cancel().catch(() => {});
+        const socket = outgoing.socket;
+        setTimeout(() => { if (!incoming.complete && socket) socket.destroy(); }, 10000).unref();
+      }
       outgoing.writeHead(response.status, Object.fromEntries(response.headers));
       outgoing.end(Buffer.from(await response.arrayBuffer()));
     } catch {
@@ -68,10 +80,11 @@ async function startServer({ adminToken, port = 0 } = {}) {
 /**
  * Start a sync server in a child process, so a test can call real commands with spawnSync
  * (which blocks this process's own event loop) while the server keeps answering.
- * @param {{adminToken: string, port?: number}} options
+ * If it has not started within startTimeoutMs, the child is stopped by its own id and the promise rejects.
+ * @param {{adminToken: string, port?: number, startTimeoutMs?: number}} options
  * @returns {Promise<{url: string, port: number, pid: number, stop: () => Promise<void>}>}
  */
-function spawnServer({ adminToken, port = 0 } = {}) {
+function spawnServer({ adminToken, port = 0, startTimeoutMs = 10000 } = {}) {
   const child = spawn(process.execPath, [path.join(__dirname, 'local.cjs'), '--port', String(port)], {
     env: { ...process.env, PACER_ADMIN_TOKEN: adminToken }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
@@ -82,14 +95,24 @@ function spawnServer({ adminToken, port = 0 } = {}) {
   };
   return new Promise((resolve, reject) => {
     let output = '', errors = '';
+    const fail = error => {
+      clearTimeout(timer);
+      error.pid = child.pid;
+      stop().then(() => reject(error));
+    };
+    const timer = setTimeout(() => fail(Error('The sync server did not start within ' + startTimeoutMs + ' ms. ' + errors)),
+      startTimeoutMs);
     child.stderr.on('data', chunk => { errors += chunk; });
     child.stdout.on('data', chunk => {
       output += chunk;
       const match = /listening on (http:\/\/127\.0\.0\.1:(\d+))/.exec(output);
-      if (match) resolve({ url: match[1], port: Number(match[2]), pid: child.pid, stop });
+      if (match) {
+        clearTimeout(timer);
+        resolve({ url: match[1], port: Number(match[2]), pid: child.pid, stop });
+      }
     });
-    child.once('error', reject);
-    child.once('exit', code => reject(Error('The sync server stopped before it started (exit ' + code + '). ' + errors)));
+    child.once('error', fail);
+    child.once('exit', code => fail(Error('The sync server stopped before it started (exit ' + code + '). ' + errors)));
   });
 }
 

@@ -24,7 +24,7 @@ Send tokens as `Authorization: Bearer <token>`. Bodies are JSON, at most 64 KB (
 | `GET /v1/snapshots` | Any member, or admin | `{ serverTime, members: [{ name, snapshot }] }` |
 | `GET /v1/snapshots/<name>` | Any member, or admin | `{ serverTime, name, snapshot }` |
 
-`snapshot` is `null` until the member first sends one. Otherwise it is `{ version, reportedAt, receivedAt, data }`. `version` is the snapshot schema version, a whole number from 1. The server stores `data` as sent and accepts any version, so readers decide what they understand. `reportedAt` is the sender's clock and `receivedAt` is the server's.
+`snapshot` is `null` until the member first sends one. Otherwise it is `{ version, reportedAt, receivedAt, data }`. `version` is the snapshot schema version, a whole number from 1. The server stores `data` as sent and accepts any version, so readers decide what they understand. `reportedAt` is the sender's clock, a full ISO 8601 timestamp with seconds and a zone (for example `2026-10-13T20:00:00Z`), at most 5 minutes ahead of the server. `receivedAt` is the server's clock.
 
 Member names use 1 to 64 lowercase letters, digits, `_` or `-`, with no dots. They match the member's agent-mail name.
 
@@ -33,14 +33,16 @@ Errors return `{ error, message }`:
 | Status | `error` | Cause |
 | --- | --- | --- |
 | 400 | `invalid_name`, `invalid_json`, `invalid_snapshot` | A malformed name or body |
-| 401 | `unauthorized` | No token, or an unknown, revoked or replaced one |
+| 401 | `unauthorized` | No token, or an unknown, revoked or replaced one. Any request except the health check gets this without a bearer token |
 | 403 | `forbidden` | A member writing another member's snapshot, the admin writing any snapshot, or a member managing members |
 | 404 | `unknown_member`, `not_found` | No such member or endpoint |
 | 405 | `method_not_allowed` | Wrong method for the endpoint |
 | 409 | `member_exists` | The name is taken |
 | 413 | `too_large` | A body over 64 KB |
 
-Member tokens are random, shown once when issued and stored only as SHA-256 hashes. The admin token is a deploy secret, `PACER_ADMIN_TOKEN`, so changing members never needs a redeploy.
+Member tokens are random, shown once when issued and stored only as SHA-256 hashes. The admin token is a deploy secret, `PACER_ADMIN_TOKEN`, so changing members never needs a redeploy. Member changes run one at a time, so only one add of a name succeeds and only the most recently issued token works.
+
+The Worker answers the health check, and any request without a bearer token, before it reaches the Durable Object, so that traffic does not use the Durable Object's free quota.
 
 The server keeps each member's latest snapshot until a newer one replaces it or the admin removes the member. It never trims the history inside a snapshot, so the 8 days that Pacer sends are kept. Storage keys are grouped by kind (`member/`, `token/`, `snapshot/`), and future reservations can use their own group in the same Durable Object.
 
@@ -60,7 +62,7 @@ const child = await spawnServer({ adminToken: 'made-up-admin-token' });
 t.after(() => child.stop()); // Stops only this server, by its own process.
 ```
 
-Both pick a free port and return its `url`. Each start has an empty store, so a test creates its members with the admin token first.
+Both pick a free port and return its `url`. If the child has not started within `startTimeoutMs` (default 10000), `spawnServer` stops it and rejects. Each start has an empty store, so a test creates its members with the admin token first.
 
 To try it by hand, set `PACER_ADMIN_TOKEN` to a made-up value and run `node server/local.cjs --port 8787`.
 

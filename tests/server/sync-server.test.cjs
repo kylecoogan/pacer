@@ -26,7 +26,7 @@ async function setup(t) {
   };
   return { server, call, addMember };
 }
-const snapshot = (data, version = 1) => ({ version, reportedAt: '2027-10-13T20:00:00.000Z', data });
+const snapshot = (data, version = 1) => ({ version, reportedAt: '2026-10-13T20:00:00.000Z', data });
 
 test('a member writes their own snapshot and reads the whole team', async t => {
   const { call, addMember } = await setup(t);
@@ -47,7 +47,7 @@ test('a member writes their own snapshot and reads the whole team', async t => {
   const [first, second] = team.body.members;
   assert.deepEqual(first.snapshot.data, { providers: ['Claude'] });
   assert.equal(first.snapshot.version, 1);
-  assert.equal(first.snapshot.reportedAt, '2027-10-13T20:00:00.000Z');
+  assert.equal(first.snapshot.reportedAt, '2026-10-13T20:00:00.000Z');
   assert.equal(second.snapshot, null, 'A member who has not sent yet has no snapshot, not an empty one.');
   assert.ok(Date.parse(team.body.serverTime));
 
@@ -107,6 +107,17 @@ test('snapshots over 64 KB, malformed snapshots and bad member names are refused
     assert.equal(refused.status, 400, 'expected a refusal for ' + JSON.stringify(body));
     assert.match(refused.body.error, /^invalid_(json|snapshot)$/);
   }
+  const at = reportedAt => ({ ...snapshot({}), reportedAt });
+  for (const reportedAt of ['2026', '2026-10-13', '2026-10-13T20:00', '2026-10-13T20:00:00', 'Tue, 13 Oct 2026 20:00:00 GMT',
+    new Date(Date.now() + 10 * 60000).toISOString()]) {
+    const refused = await call('PUT', '/v1/snapshots/ada', ada, at(reportedAt));
+    assert.equal(refused.status, 400, 'expected a refusal for reportedAt ' + reportedAt);
+    assert.equal(refused.body.error, 'invalid_snapshot');
+  }
+  for (const reportedAt of ['2026-10-13T22:00:00+02:00', '2026-10-13T20:00:00Z', new Date(Date.now() + 60000).toISOString()]) {
+    assert.equal((await call('PUT', '/v1/snapshots/ada', ada, at(reportedAt))).status, 200,
+      'A full timestamp with a zone, up to 5 minutes ahead of the server, is accepted: ' + reportedAt);
+  }
   assert.equal((await call('PUT', '/v1/snapshots/ada', ada, snapshot({ later: true }, 2))).status, 200,
     'A newer schema version is stored for readers to judge.');
 
@@ -140,6 +151,61 @@ test('a server in a child process answers commands that the test runs synchronou
   });
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /PACER_ADMIN_TOKEN/);
+});
+
+test('a body sent without a length is refused once it passes 64 KB, without waiting for its end', async t => {
+  const http = require('node:http');
+  const { server, addMember } = await setup(t);
+  const ada = await addMember('ada');
+  const answer = await new Promise(resolve => {
+    const request = http.request(server.url + '/v1/snapshots/ada', {
+      method: 'PUT', headers: { authorization: 'Bearer ' + ada, 'transfer-encoding': 'chunked' },
+    }, response => {
+      let text = '';
+      response.on('data', chunk => { text += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, body: JSON.parse(text) }));
+    });
+    request.on('error', () => {});
+    // Keep sending and never finish, as a slow or hostile client might.
+    const timer = setInterval(() => request.write('x'.repeat(16 * 1024)), 5);
+    request.on('close', () => clearInterval(timer));
+    const giveUp = setTimeout(() => { resolve({ status: 'no answer within 5 s' }); request.destroy(); }, 5000);
+    request.on('close', () => clearTimeout(giveUp));
+    t.after(() => { clearInterval(timer); clearTimeout(giveUp); request.destroy(); });
+  });
+  assert.equal(answer.status, 413);
+  assert.equal(answer.body.error, 'too_large');
+});
+
+test('concurrent adds and rotations leave exactly one working token, and none after removal', async t => {
+  const { call } = await setup(t);
+  const adds = await Promise.all([1, 2, 3].map(() => call('POST', '/v1/members', admin, { name: 'ada' })));
+  assert.deepEqual(adds.map(a => a.status).sort(), [201, 409, 409], 'Only one add of a name succeeds.');
+  const working = async tokens => (await Promise.all(tokens.map(token => call('GET', '/v1/snapshots', token))))
+    .filter(r => r.status === 200).length;
+
+  const rotations = await Promise.all([1, 2, 3].map(() => call('POST', '/v1/members/ada/token', admin)));
+  assert.deepEqual(rotations.map(r => r.status), [200, 200, 200]);
+  const issued = [...adds, ...rotations].map(r => r.body.token).filter(Boolean);
+  assert.equal(issued.length, 4);
+  assert.equal(await working(issued), 1, 'Only the last issued token works.');
+
+  assert.equal((await call('DELETE', '/v1/members/ada', admin)).status, 200);
+  assert.equal(await working(issued), 0, 'No token outlives its member.');
+  const again = await call('POST', '/v1/members', admin, { name: 'ada' });
+  assert.equal(await working(issued), 0, 'Re-adding a name does not revive its old tokens.');
+  assert.equal(await working([again.body.token]), 1);
+});
+
+test('a child server that does not start in time is refused and stopped by its own id', async () => {
+  const { spawnServer } = require('../../server/local.cjs');
+  const started = Date.now();
+  const error = await spawnServer({ adminToken: admin, startTimeoutMs: 1 }).then(server => server.stop().then(() => null), e => e);
+  assert.ok(error, 'expected a refusal');
+  assert.match(error.message, /did not start within/);
+  assert.ok(Date.now() - started < 5000);
+  assert.ok(error.pid > 0);
+  assert.throws(() => process.kill(error.pid, 0), { code: 'ESRCH' }, 'The child is no longer running.');
 });
 
 test('the admin adds, rotates, revokes and removes members while the server keeps running', async t => {

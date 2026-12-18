@@ -15,6 +15,9 @@ export class PacerSync {
 
 export default {
   fetch(request, env) {
+    // Health checks and requests without a token never wake the Durable Object, which has a daily free quota.
+    const early = core.answerWithoutStore(request);
+    if (early) return early;
     const team = env.PACER_SYNC.get(env.PACER_SYNC.idFromName('team'));
     return team.fetch(request);
   },
