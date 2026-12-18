@@ -421,7 +421,7 @@ test('add says the services differ when the rollback in Pacer fails too', async 
   try {
     const result = await admin(['add', name], { mailUrl: mailProxy.url, pacerUrl: pacerProxy.url });
     assert.equal(result.code, 3, result.err);
-    assert.match(result.err, new RegExp(name + ' may still be a member of Pacer\\. Run: node server/admin\\.cjs remove ' + name));
+    assert.match(result.err, new RegExp(name + ' may still be a member of Pacer\\. To take them out, run: node server/admin\\.cjs remove ' + name));
   } finally {
     await Promise.all([mailProxy.stop(), pacerProxy.stop()]);
   }
@@ -615,6 +615,31 @@ test('a partial remove that fails again says the member is still in agent-mail',
   const done = await admin(['remove', name]);
   assert.equal(done.code, 0, done.err);
   assert.ok(!(await mailMembers()).includes(name));
+});
+
+test('add on a member of one service suggests the repair that loses least', async () => {
+  const inPacer = fresh(), inMail = fresh();
+  await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name: inPacer });
+  await call(mail.url, 'POST', '/v1/admin/members', MAIL_ADMIN, { name: inMail });
+  const pacerOnly = await admin(['add', inPacer]);
+  assert.equal(pacerOnly.code, 1, pacerOnly.err);
+  assert.match(pacerOnly.err, new RegExp('node server/admin\\.cjs rotate ' + inPacer));
+  assert.doesNotMatch(pacerOnly.err, /admin\.cjs remove/);
+  const mailOnly = await admin(['add', inMail]);
+  assert.equal(mailOnly.code, 1, mailOnly.err);
+  assert.match(mailOnly.err, new RegExp('node server/admin\\.cjs remove ' + inMail));
+});
+
+test('every suggestion of remove says it deletes the Pacer snapshot', () => {
+  const suggested = outputs.filter(output => /server\/admin\.cjs remove/.test(output));
+  assert.ok(suggested.length > 3, 'some command above suggested remove');
+  for (const output of suggested) assert.match(output, /remove \S+ \(this also deletes their Pacer snapshot, if any\)/);
+});
+
+test('the help says remove deletes the Pacer snapshot', async () => {
+  const result = await admin(['--help']);
+  assert.equal(result.code, 0);
+  assert.match(result.out, /remove <name>[^\n]*\n[^\n]*Pacer snapshot/);
 });
 
 // Last, so it sees what every command above printed.

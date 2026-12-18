@@ -15,7 +15,8 @@ Commands:
   revoke <name>  Stop both member tokens. The member stays in both services; rotate lets
                  them back in. agent-mail does not record a revoke, so this command
                  cannot tell if one was done before; running it again is harmless
-  remove <name>  Remove the member from both services
+  remove <name>  Remove the member from both services. This also deletes their
+                 Pacer snapshot
 
 Settings (environment):
   PACER_SYNC_URL, AGENT_MAIL_URL                  The two services. Each must use https, unless it
@@ -143,6 +144,10 @@ async function survey({ pacer, mail }) {
   return { inPacer, inMail };
 }
 
+// The command to run next, with what it costs when that is not plain from its name.
+const run = (command, name) => `node server/admin.cjs ${command} ${name}` +
+  (command === 'remove' ? ' (this also deletes their Pacer snapshot, if any)' : '');
+
 const nothingChanged = error => (error instanceof Unsure ? error : new Stop(EXIT.refused, error.message + ' Nothing changed.'));
 
 async function add(name, both, print) {
@@ -150,8 +155,10 @@ async function add(name, both, print) {
   const { inPacer, inMail } = await survey(both);
   const where = [inPacer.has(name) && 'Pacer', inMail.has(name) && 'agent-mail'].filter(Boolean);
   if (where.length) {
-    throw new Stop(EXIT.refused, `${name} is already a member of ${where.join(' and ')}. Nothing changed.` +
-      (where.length === 1 ? ` To start again, run: node server/admin.cjs remove ${name}` : ''));
+    const repair = where.length === 2 ? ''
+      : inPacer.has(name) ? ` To add them to agent-mail too, with new tokens for both, run: ${run('rotate', name)}`
+        : ` To start again, run: ${run('remove', name)}, then add ${name}`;
+    throw new Stop(EXIT.refused, `${name} is already a member of ${where.join(' and ')}. Nothing changed.${repair}`);
   }
   // Take the member out of the services that did, or may have, added them. A service that refused the
   // add is left alone: the name there may be someone else's.
@@ -166,7 +173,7 @@ async function add(name, both, print) {
     }
     if (failed.length) {
       return new Stop(EXIT.differ, `${error.message} ${name} may still be a member of ${failed.join(' and ')}. ` +
-        `Run: node server/admin.cjs remove ${name}`);
+        `To take them out, run: ${run('remove', name)}`);
     }
     return new Stop(EXIT.refused, `${error.message} ${name} was taken out of ${from.map(one => one.label).join(' and ')} again. Nothing changed.`);
   }
@@ -194,7 +201,7 @@ async function rotate(name, both, print) {
   const { inPacer, inMail } = await survey(both);
   if (!inPacer.has(name)) {
     throw new Stop(EXIT.refused, `${name} is not a member of Pacer. Nothing changed.` +
-      (inMail.has(name) ? ` To start again, run: node server/admin.cjs remove ${name}, then add ${name}` : ''));
+      (inMail.has(name) ? ` To start again, run: ${run('remove', name)}, then add ${name}` : ''));
   }
   const readmit = !inMail.has(name);
   // Check this before Pacer rotates: agent-mail would refuse the add, however often rotate ran.
@@ -202,7 +209,7 @@ async function rotate(name, both, print) {
     throw new Stop(EXIT.refused, `${name} is a member of Pacer only, and agent-mail does not accept that name, so rotate cannot ` +
       'give them both tokens. Nothing changed. To give them both, add them under a name that both services accept.');
   }
-  const again = `run: node server/admin.cjs rotate ${name}`;
+  const again = `run: ${run('rotate', name)}`;
   let pacerToken, mailToken;
   try {
     pacerToken = await pacer.rotate(name);
@@ -237,7 +244,7 @@ async function rotate(name, both, print) {
 async function finish(name, verb, steps) {
   const [first, second] = steps.filter(step => step.needed);
   if (!first) return false;
-  const again = ` To finish, run: node server/admin.cjs ${verb} ${name}`;
+  const again = ` To finish, run: ${run(verb, name)}`;
   try {
     await first.run();
   } catch (error) {
