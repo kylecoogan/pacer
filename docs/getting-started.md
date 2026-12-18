@@ -115,6 +115,24 @@ pacer suggest --provider Claude
 
 Advice about your own plan (`pacer plan` without `--member`) reads the local report, so it needs agent access on. With agent access off, `pacer plan --member <your own name> --provider Claude` answers from the data your Pacer last sent to the team. That advice is always for unattended work.
 
+## Saved decisions
+
+Agents save your usage decisions for you. You can also use the command yourself:
+
+```
+pacer decision save "Do more this week" --agent me --provider Claude --option more
+pacer decision list
+pacer decision change ID --agent me --ends never
+pacer decision remove ID
+```
+
+1. Say what a decision covers with `--provider`, `--model fable`, `--limit` or `--project`. With none of them, it covers every provider in every project.
+2. With no stated end, it ends when the limit it covers next resets, also when that limit is reset early. Use `--ends never` for a general preference, or a date such as `--ends 2027-05-07`.
+3. When two decisions name different options, the newer one counts for what it covers. The older one is set aside and returns when the newer one ends.
+4. `pacer plan` shows at most three decisions that cover the request, newest first, with what has changed since. `--json` has them in `decisions`.
+5. A decision can become the suggested option. It never changes the action, the number of agents, `handoff` or the need for your yes, and it never makes an old reading current.
+6. Decisions are small files in the `.pacer/decisions` folder in your home folder. They are never sent to the team server. Unlinking your agents keeps them. A damaged file is named and skipped.
+
 ## Troubleshooting
 
 Choose **Refresh** once to check all selected providers. Each reading updates as it arrives. If the reading stays unavailable, check the official sign-in, the collector’s pause state and Settings. If another program reserves a shortcut, record a different one. On Windows, quitting the Pacer window can leave collector icons in the notification area. Quit those separately when you want collection to stop.

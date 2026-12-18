@@ -37,6 +37,8 @@ Suggestion · Run one agent at a time and check again after this step. Reason: u
 
 ![Local agents settings with linked agents, unattended preferences and a suggestion to run one agent at a time](docs/images/agents.png)
 
+**Pacer remembers what you decide.** When you tell an agent how to use your limits, it saves your decision on this computer with what it covers and when it ends. Every linked agent then sees it in `pacer plan`, in every project, and suggests it again instead of asking from the start. Your teammates never see it, and it never replaces your yes to another provider or a charge. [How saved decisions work](docs/getting-started.md#saved-decisions).
+
 Pacer gives advice. An agent can ignore it. Pacer cannot throttle work, start agents, switch accounts, buy usage or redeem resets. A reading counts for 15 minutes. When there is no current one, `pacer plan` asks the running app to read usage again and waits up to 20 seconds. If that fails, it returns the last known numbers, marked as old and with their age, and the agent keeps new work small. An agent asks you for something only when a provider's own sign-in has expired.
 
 ## Plan your week
