@@ -24,8 +24,11 @@ function powershell(script,input){
  const exe=path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
  const prelude="$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';Add-Type -AssemblyName System.Security;"+
   "$e=[Text.Encoding]::UTF8.GetBytes('"+entropy+"');$i=[Console]::In.ReadToEnd();";
- const result=spawnSync(exe,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(prelude+script,'utf16le').toString('base64')],
-  {input,encoding:'utf8',windowsHide:true,timeout:30000,maxBuffer:65536});
+ // PowerShell can start slowly on a busy computer: allow 2 minutes and retry once after a timeout.
+ const start=()=>spawnSync(exe,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(prelude+script,'utf16le').toString('base64')],
+  {input,encoding:'utf8',windowsHide:true,timeout:120000,maxBuffer:65536});
+ let result=start();
+ if(result.error?.code==='ETIMEDOUT')result=start();
  // Exit code 3: the blob could not be decrypted for this user. It is not a token, and not a store failure.
  if(result.status===3&&!result.error)return null;
  if(result.error||result.status!==0){

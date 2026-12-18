@@ -35,9 +35,26 @@ everyone else with the reason: stale, no data, provider not allowed or not track
 pause, verify, or an answer their handoff setting does not accept. You are left out
 unless you add --include-self. Pacer only suggests; nothing is sent.
 
+JSON fields (every result has version: 1; times are ISO strings, ages in seconds):
+  plan --json: mode, requested, asOf, provider, action, workers, recheckAt, reason,
+    message, alternatives, handoff, and providers[]: name, state, reasons, asOf,
+    weekLeft, todayLeft, budget, estimated, dayEnds, resetAt, recheckAt, aheadBy,
+    session, fable, banked. plan --member adds member, reportedAt, stale, source.
+  team --json: source (server or cache), fetchedAt, ageSeconds, members[]: name,
+    reportedAt, ageSeconds, stale, handoff (their setting), providers[]: name,
+    state (stale when stale), lastState, weekLeft, todayLeft, budget, resetAt,
+    session, fable.
+  suggest --json: provider, model, source, fetchedAt, ageSeconds, caller,
+    includesCaller, suggested[] in rank order: member, aheadBy, weekLeft, todayLeft,
+    budget, action, setting, reportedAt, ageSeconds, stale; ineligible[] by name:
+    member, reason, action, detail (the plan reason), setting, message, reportedAt,
+    ageSeconds, stale. reason is one of stale-data, no-data, not-tracked, excluded,
+    pause, verify or handoff-setting (an answer their setting does not accept).
+
 Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
 or token refused, 5 unknown team member, 6 team server unreachable (and nothing
-cached), 7 no team data yet. Hooks are advisory.`;
+cached), 7 no team data yet, 8 protected storage could not be used to read the team
+token (PowerShell blocked or too slow). Hooks are advisory.`;
 const hostNames={codex:'Codex',claude:'Claude',antigravity:'Gemini'};
 function parse(args){
  const options={};const flags=new Set();
@@ -51,6 +68,7 @@ function parse(args){
   if(flags.has(arg))throw Error('An option was supplied more than once.');
   flags.add(arg);
   if(['--json','--locked'].includes(arg)){options[arg.slice(2)]=true;continue}
+  if(arg==='--include-self'){options.includeSelf=true;continue}
   const text=args[++i];
   if(arg==='--provider')options.provider=provider(text);
   else if(arg==='--available'&&text)options.available=[...new Set(text.split(',').map(provider))];
@@ -110,15 +128,14 @@ function main(argv){
   return require('./agent-team.cjs').teamCommand({json:args.length===1});
  }
  if(cmd==='suggest'){
-  const includeSelf=args.includes('--include-self');
-  const options=parse(args.filter(arg=>arg!=='--include-self'));
-  if(args.filter(arg=>arg==='--include-self').length>1)throw Error('An option was supplied more than once.');
+  const options=parse(args);
   if(!options.provider&&!options.model)throw Error('Choose a provider with pacer suggest.');
-  if(Object.keys(options).some(key=>!['provider','model','json'].includes(key)))throw Error('pacer suggest takes --provider, --model fable, --include-self and --json.');
-  return require('./agent-team.cjs').suggestCommand({...options,includeSelf});
+  if(Object.keys(options).some(key=>!['provider','model','json','includeSelf'].includes(key)))throw Error('pacer suggest takes --provider, --model fable, --include-self and --json.');
+  return require('./agent-team.cjs').suggestCommand(options);
  }
  if(!['plan','status','hook'].includes(cmd))throw Error('Run pacer --help to see commands.');
  const options=parse(args),now=Date.now();
+ if(options.includeSelf)throw Error('Use --include-self with pacer suggest.');
  if(options.member){
   if(cmd!=='plan')throw Error('Use --member with pacer plan.');
   return require('./agent-team.cjs').memberCommand(options);

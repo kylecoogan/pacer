@@ -20,7 +20,7 @@ function tempHome(t){
 }
 function pacer(home,...args){
  const env=typeof args[0]==='object'?args.shift():{};
- const r=spawnSync(process.execPath,[path.join(app,'agents','agent-cli.cjs'),...args],{cwd:home,encoding:'utf8',timeout:60000,windowsHide:true,
+ const r=spawnSync(process.execPath,[path.join(app,'agents','agent-cli.cjs'),...args],{cwd:home,encoding:'utf8',timeout:300000,windowsHide:true,
   env:{...process.env,HOME:home,USERPROFILE:home,PACER_STATUS_FILE:path.join(home,'.pacer','agent-status.local.json'),...env}});
  return {status:r.status,stdout:r.stdout,stderr:r.stderr,json:()=>JSON.parse(r.stdout)};
 }
@@ -82,6 +82,7 @@ async function suggestTeam(t){
   hal:report(now,{claude:{todayLeft:0}}),
   ivan:report(now,{claude:{delta:-6,fable:{left:0,observedAt:now,resetAt:now+day}}}),
   kim:codexOnly,
+  lee:{...report(now),accounts:[]},
  };
  const tokens={};
  for(const [name,data] of Object.entries(members)){tokens[name]=await addMember(server,name);await send(server,name,tokens[name],data)}
@@ -100,7 +101,7 @@ test('pacer suggest ranks teammates who take handoffs by how far behind their ow
   'most behind first; bob and dave tie and are listed by name');
  assert.deepEqual(data.ineligible.map(m=>[m.member,m.reason,m.action]),[
   ['carol','handoff-setting','slow'],['erin','excluded','verify'],['frank','stale-data','verify'],['gina','no-data',null],
-  ['hal','pause','pause'],['kim','not-tracked','verify']]);
+  ['hal','pause','pause'],['kim','not-tracked','verify'],['lee','verify','verify']]);
  const frank=data.ineligible.find(m=>m.member==='frank');
  assert.ok(frank.stale&&frank.ageSeconds>=1200);
  assert.equal(data.ineligible.find(m=>m.member==='carol').setting,'proceed');
@@ -111,6 +112,15 @@ test('pacer suggest ranks teammates who take handoffs by how far behind their ow
  assert.match(human.stdout,/frank · stale, updated 20 min ago/);
  assert.match(human.stdout,/Pacer only suggests\. Nothing is sent\./);
  assert.doesNotMatch(human.stdout,/alice/);
+ // A teammate's verify reason is about them, never the caller's own "open Pacer" advice.
+ const lee=data.ineligible.find(m=>m.member==='lee');
+ assert.match(human.stdout,/lee · verify: their snapshot has no usable report/);
+ assert.match(lee.message,/^lee’s snapshot has no usable report/);
+ assert.doesNotMatch(human.stdout+JSON.stringify(data.ineligible),/open Pacer|your allowed/i);
+ // Every JSON field and reason suggest returns is listed in pacer --help.
+ const help=pacer(home,'--help').stdout;
+ for(const key of new Set([...Object.keys(data),...data.suggested.flatMap(Object.keys),...data.ineligible.flatMap(Object.keys),...data.ineligible.map(m=>m.reason)]))
+  assert.match(help,new RegExp('(^|[^\\w-])'+key+'([^\\w-]|$)','m'),'pacer --help lists '+key);
 });
 
 test('pacer suggest includes the caller only when asked, and --model fable checks the Fable budget too',{skip:!windows},async t=>{
@@ -141,7 +151,7 @@ test('pacer suggest uses the team error exit codes and, offline, the cached data
  assert.equal(r.status,4);assert.match(r.stderr,/refused/);
  tm.token.save(alice);
  for(const args of [[],['--member','bob','--provider','Claude'],['--provider','Claude','--workers','2'],['--provider','Codex','--model','fable'],
-  ['--provider','Claude','--include-self','--include-self'],['--provider','Claude','--mode','autonomous']])
+  ['--provider','Claude','--include-self','--include-self'],['--provider','--include-self','Claude'],['--include-self','--provider'],['--provider','Claude','--mode','autonomous']])
   assert.equal(pacer(home,'suggest',...args).status,2,args.join(' '));
  const live=pacer(home,'suggest','--provider','Claude','--json');
  assert.equal(live.status,0,live.stderr);
@@ -220,6 +230,8 @@ test('plan --member gives the usual advice about a teammate with a handoff answe
  const bob=ask('Bob','--provider','claude','--workers','3');
  assert.deepEqual(Object.keys(bob).sort(),[...Object.keys(own),'handoff','member','reportedAt','stale','source'].sort(),'same shape as plan --json, plus handoff and where the data came from');
  assert.deepEqual([bob.action,bob.mode,bob.provider,bob.workers,bob.handoff,bob.member,bob.source],['proceed','autonomous','Claude',3,true,'bob','server']);
+ const help=pacer(home,'--help').stdout;
+ for(const key of [...Object.keys(bob),...Object.keys(bob.providers[0])])assert.match(help,new RegExp('(^|[^\\w-])'+key+'([^\\w-]|$)','m'),'pacer --help lists '+key);
  assert.equal(ask('bob','--model','fable').handoff,true);
  // Locked to the requested provider: no switch to Codex even though Codex is ready.
  const carol=ask('carol','--provider','Claude');
@@ -250,6 +262,8 @@ test('pacer team shows every member, and offline it shows the cached numbers wit
  assert.deepEqual(bob.providers.map(p=>[p.name,p.state,p.weekLeft,p.todayLeft,p.budget]),[['Claude','ready',60,10,15],['Codex','ready',60,10,15]]);
  assert.ok(bob.providers[0].resetAt&&bob.reportedAt&&bob.ageSeconds>=0);
  assert.equal(bob.handoff,'proceed-or-slow');
+ const help=pacer(home,'--help').stdout;
+ for(const key of [...Object.keys(data),...Object.keys(bob),...Object.keys(bob.providers[0])])assert.match(help,new RegExp('(^|[^\\w-])'+key+'([^\\w-]|$)','m'),'pacer --help lists '+key);
  const frank=data.members.find(m=>m.name==='frank');
  assert.deepEqual([frank.stale,frank.providers[0].state,frank.providers[0].weekLeft],[true,'stale',60],'stale numbers are shown as of their last update');
  assert.ok(frank.ageSeconds>=1200);
@@ -358,7 +372,7 @@ test('turning team mode on installs the pacer command with the team files, witho
  for(const name of ['agents/agent-team.cjs','team/team.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'])
   assert.ok(fs.existsSync(path.join(home,'.pacer','cli',...name.split('/'))),name);
  assert.equal(fs.existsSync(path.join(home,'.claude')),false,'no agent profile is linked');
- const run=(...args)=>spawnSync('cmd.exe',['/d','/c','call',bin,...args],{cwd:home,encoding:'utf8',timeout:60000,windowsHide:true,
+ const run=(...args)=>spawnSync('cmd.exe',['/d','/c','call',bin,...args],{cwd:home,encoding:'utf8',timeout:300000,windowsHide:true,
   env:{...process.env,USERPROFILE:home,HOME:home}});
  const r=run('plan','--json','--member','bob','--provider','Claude');
  assert.equal(r.status,0,r.stderr);
@@ -403,10 +417,14 @@ test('a protected-storage failure is reported as such, never as a missing token'
  // After Node starts, point Windows PowerShell at a folder without it, as if it were blocked or missing.
  const broken={SystemRoot:path.join(home,'no-windows')},preload=path.join(home,'no-powershell.cjs');
  fs.writeFileSync(preload,'process.env.SystemRoot='+JSON.stringify(broken.SystemRoot)+';\n');
- const r=pacer(home,{NODE_OPTIONS:'--require '+JSON.stringify(preload)},'team');
- assert.equal(r.status,4);
- assert.match(r.stderr,/protected storage could not be used/);
- assert.doesNotMatch(r.stderr,/No team token|made-up-member-token/);
+ // 8: its own exit code, separate from 4 (not configured or token refused), for every team command.
+ for(const args of [['team'],['plan','--json','--member','bob','--provider','Claude'],['suggest','--provider','Claude']]){
+  const r=pacer(home,{NODE_OPTIONS:'--require '+JSON.stringify(preload)},...args);
+  assert.equal(r.status,8,args.join(' '));
+  assert.match(r.stderr,/protected storage could not be used/);
+  assert.doesNotMatch(r.stderr,/No team token|made-up-member-token/);
+ }
+ assert.match(pacer(home,'--help').stdout,/8 protected storage could not be used/);
  const saved=process.env.SystemRoot;
  process.env.SystemRoot=broken.SystemRoot;
  try{assert.throws(()=>tm.token.read(),e=>e.code==='secure_store'&&!e.message.includes('made-up'))}

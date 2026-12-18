@@ -3,7 +3,7 @@
 // snapshot: their report, preferences, allow-list and handoff setting.
 const {plan,handoff,preferences,ageLimit,reasons}=require('./agent-advice.cjs');
 const {team}=require('../team/team.cjs');
-const exits={notConfigured:4,unknownMember:5,unreachable:6,noData:7};
+const exits={notConfigured:4,unknownMember:5,unreachable:6,noData:7,secureStore:8};
 // The server accepts a sender clock up to 5 minutes ahead. Such a snapshot counts as just reported.
 const skew=5*60000;
 function exit(code,message){const e=Error(message);e.exit=code;return e}
@@ -20,7 +20,8 @@ const iso=ms=>Number.isFinite(ms)?new Date(ms).toISOString():null;
 // The team's data from the server, or from the local cache when the server cannot be reached.
 async function load(t){
  let connection;
- try{connection=t.connect()}catch(e){throw exit(exits.notConfigured,e.message)}
+ // A protected store that cannot be used (PowerShell blocked or too slow) is not a missing setting or token.
+ try{connection=t.connect()}catch(e){throw exit(e.code==='secure_store'?exits.secureStore:exits.notConfigured,e.message)}
  const {settings,client}=connection;
  try{
   const data=await client.snapshots(),fetchedAt=Date.now();
@@ -131,7 +132,7 @@ function reasonText(m,provider){
   case 'excluded':return provider+' is outside their allowed providers';
   case 'not-tracked':return 'no '+provider+' data';
   case 'handoff-setting':return m.action+', and their handoff setting accepts '+settingText[m.setting];
-  default:return m.action+': '+(reasons[m.detail]??m.detail??'no current reading');
+  default:return m.action+': '+(m.detail==='no-report'?'their snapshot has no usable report':reasons[m.detail]??m.detail??'no current reading');
  }
 }
 // `pacer suggest`: members whose handoff answer (exactly as plan --member gives it) is yes, most behind their own
@@ -152,7 +153,13 @@ async function suggestCommand(options,{home}={}){
    if(a.handoff){
     const row=a.providers.find(p=>p.name===a.provider);
     suggested.push({...base,action:a.action,aheadBy:row?.aheadBy??null,weekLeft:row?.weekLeft??null,todayLeft:row?.todayLeft??null,budget:row?.budget??null,setting});
-   }else ineligible.push({...base,reason:why(a),action:a.action,detail:a.reason,setting,message:a.message});
+   }else{
+    // plan's own no-report and allow-list messages speak to the caller about their own Pacer.
+    const message=a.reason==='no-report'?m.name+'’s snapshot has no usable report. Check with them before handing off.':
+     a.reason==='excluded'?a.provider+' is outside '+m.name+'’s allowed providers.':
+     a.reason==='not-tracked'?m.name+'’s Pacer has no '+a.provider+' data.':a.message;
+    ineligible.push({...base,reason:why(a),action:a.action,detail:a.reason,setting,message});
+   }
   }
   const byName=(a,b)=>a.member<b.member?-1:a.member>b.member?1:0;
   suggested.sort((a,b)=>(a.aheadBy??Infinity)-(b.aheadBy??Infinity)||byName(a,b));
