@@ -33,6 +33,7 @@ const EXIT = { done: 0, refused: 1, usage: 2, differ: 3 };
 const NEW_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const RESERVED = ['team', 'agent-mail'];
 const ANY_NAME = /^[a-z0-9_-]{1,64}$/;
+const suitsBoth = name => NEW_NAME.test(name) && !RESERVED.includes(name);
 
 class Stop extends Error {
   constructor(code, message) {
@@ -196,6 +197,11 @@ async function rotate(name, both, print) {
       (inMail.has(name) ? ` To start again, run: node server/admin.cjs remove ${name}, then add ${name}` : ''));
   }
   const readmit = !inMail.has(name);
+  // Check this before Pacer rotates: agent-mail would refuse the add, however often rotate ran.
+  if (readmit && !suitsBoth(name)) {
+    throw new Stop(EXIT.refused, `${name} is a member of Pacer only, and agent-mail does not accept that name, so rotate cannot ` +
+      'give them both tokens. Nothing changed. To give them both, add them under a name that both services accept.');
+  }
   const again = `run: node server/admin.cjs rotate ${name}`;
   let pacerToken, mailToken;
   try {
@@ -291,7 +297,7 @@ const commands = { add, rotate, revoke, remove };
 
 function checkName(command, name) {
   if (command === 'add') {
-    if (typeof name === 'string' && NEW_NAME.test(name) && !RESERVED.includes(name)) return name;
+    if (typeof name === 'string' && suitsBoth(name)) return name;
     throw new Stop(EXIT.usage, `Bad member name ${JSON.stringify(name ?? '')}: use 1 to 32 lowercase letters, digits, "_" or "-", ` +
       `starting with a letter or digit, no dots, and not ${RESERVED.join(' or ')}. Nothing changed.`);
   }

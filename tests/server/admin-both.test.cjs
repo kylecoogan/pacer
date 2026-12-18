@@ -538,6 +538,19 @@ test('a redirect is not followed, for a read or a change', async () => {
   assert.match(change.err, /agent-mail answered with a redirect \(HTTP 307\).*may have made the change/);
 });
 
+test('rotate leaves a Pacer-only member alone when agent-mail cannot take their name', async () => {
+  for (const name of ['z'.repeat(40), '_r' + seq++, 'team']) {
+    const added = await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name });
+    assert.equal(added.status, 201);
+    const result = await admin(['rotate', name]);
+    assert.equal(result.code, 1, name + ': ' + result.err);
+    assert.match(result.err, /agent-mail does not accept.*Nothing changed/s, name);
+    assert.doesNotMatch(result.err, /admin\.cjs rotate/, name);
+    assert.equal(result.out, '', name);
+    assert.ok(await pacerTokenWorks(added.data.token), name + ': the old Pacer token still works');
+  }
+});
+
 // Last, so it sees what every command above printed.
 test('no command printed an admin token', () => {
   assert.ok(outputs.length > 20, 'the commands above ran');
