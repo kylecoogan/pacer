@@ -10,6 +10,7 @@ const usage=`Pacer · Local budget checks
   pacer plan --available Codex,Claude --mode autonomous --workers 2
   pacer team [--json]
   pacer plan --member alice --provider Claude [--model fable] [--workers 2] [--json]
+  pacer suggest --provider Claude [--model fable] [--include-self] [--json]
   pacer agents status
   pacer agents disconnect
 
@@ -27,9 +28,33 @@ verify and handoff is false. Clocks on different computers can differ: numbers f
 clock up to 5 minutes ahead count as just reported; further ahead they are stale.
 Offline, team commands use the last team data seen, with its age.
 
+pacer suggest lists teammates whose plan --member handoff is true, most behind their
+own weekly plan for that provider first: lowest aheadBy, the points their week's usage
+is above (+) or below (-) their plan. Equal values are listed by name. Then it lists
+everyone else with the reason: stale, no data, provider not allowed or not tracked,
+pause, verify, or an answer their handoff setting does not accept. You are left out
+unless you add --include-self. Pacer only suggests; nothing is sent.
+
+JSON fields (every result has version: 1; times are ISO strings, ages in seconds):
+  plan --json: mode, requested, asOf, provider, action, workers, recheckAt, reason,
+    message, alternatives, handoff, and providers[]: name, state, reasons, asOf,
+    weekLeft, todayLeft, budget, estimated, dayEnds, resetAt, recheckAt, aheadBy,
+    session, fable, banked. plan --member adds member, reportedAt, stale, source.
+  team --json: source (server or cache), fetchedAt, ageSeconds, members[]: name,
+    reportedAt, ageSeconds, stale, handoff (their setting), providers[]: name,
+    state (stale when stale), lastState, weekLeft, todayLeft, budget, resetAt,
+    session, fable.
+  suggest --json: provider, model, source, fetchedAt, ageSeconds, caller,
+    includesCaller, suggested[] in rank order: member, aheadBy, weekLeft, todayLeft,
+    budget, action, setting, reportedAt, ageSeconds, stale; ineligible[] by name:
+    member, reason, action, detail (the plan reason), setting, message, reportedAt,
+    ageSeconds, stale. reason is one of stale-data, no-data, not-tracked, excluded,
+    pause, verify or handoff-setting (an answer their setting does not accept).
+
 Exit codes 0 result, 2 bad arguments, 3 no usable report, 4 team mode not configured
 or token refused, 5 unknown team member, 6 team server unreachable (and nothing
-cached), 7 no team data yet. Hooks are advisory.`;
+cached), 7 no team data yet, 8 protected storage could not be used to read the team
+token (PowerShell blocked or too slow). Hooks are advisory.`;
 const hostNames={codex:'Codex',claude:'Claude',antigravity:'Gemini'};
 function parse(args){
  const options={};const flags=new Set();
@@ -43,6 +68,7 @@ function parse(args){
   if(flags.has(arg))throw Error('An option was supplied more than once.');
   flags.add(arg);
   if(['--json','--locked'].includes(arg)){options[arg.slice(2)]=true;continue}
+  if(arg==='--include-self'){options.includeSelf=true;continue}
   const text=args[++i];
   if(arg==='--provider')options.provider=provider(text);
   else if(arg==='--available'&&text)options.available=[...new Set(text.split(',').map(provider))];
@@ -101,8 +127,15 @@ function main(argv){
   if(args.some(arg=>arg!=='--json')||args.length>1)throw Error('pacer team takes only --json.');
   return require('./agent-team.cjs').teamCommand({json:args.length===1});
  }
+ if(cmd==='suggest'){
+  const options=parse(args);
+  if(!options.provider&&!options.model)throw Error('Choose a provider with pacer suggest.');
+  if(Object.keys(options).some(key=>!['provider','model','json','includeSelf'].includes(key)))throw Error('pacer suggest takes --provider, --model fable, --include-self and --json.');
+  return require('./agent-team.cjs').suggestCommand(options);
+ }
  if(!['plan','status','hook'].includes(cmd))throw Error('Run pacer --help to see commands.');
  const options=parse(args),now=Date.now();
+ if(options.includeSelf)throw Error('Use --include-self with pacer suggest.');
  if(options.member){
   if(cmd!=='plan')throw Error('Use --member with pacer plan.');
   return require('./agent-team.cjs').memberCommand(options);
