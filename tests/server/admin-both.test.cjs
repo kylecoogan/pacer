@@ -603,6 +603,20 @@ test('Ctrl+C or Ctrl+D at a prompt stops with exit 2 and changes nothing', async
   }
 });
 
+test('a partial remove that fails again says the member is still in agent-mail', async () => {
+  const name = fresh();
+  await addBoth(name);
+  for (const run of ['first', 'again']) {
+    const result = await adminWithFault('remove', name, 'mail', 'refuse');
+    assert.equal(result.code, 3, run + ': ' + result.err);
+    assert.match(result.err, new RegExp(name + ' is still a member of agent-mail.*remove ' + name, 's'), run);
+    assert.doesNotMatch(result.err, /Nothing changed/, run);
+  }
+  const done = await admin(['remove', name]);
+  assert.equal(done.code, 0, done.err);
+  assert.ok(!(await mailMembers()).includes(name));
+});
+
 // Last, so it sees what every command above printed.
 test('no command printed an admin token', () => {
   assert.ok(outputs.length > 20, 'the commands above ran');

@@ -286,8 +286,9 @@ async function remove(name, both, print) {
   const { inPacer, inMail } = await survey(both);
   unknown(name, inPacer, inMail);
   await finish(name, 'remove', [
-    { needed: inPacer.has(name), run: () => pacer.remove(name), done: `${name} was removed from Pacer.` },
-    { needed: inMail.has(name), run: () => mail.remove(name),
+    { needed: inPacer.has(name), run: () => pacer.remove(name),
+      done: `${name} was removed from Pacer.`, already: `${name} is not a member of Pacer.`, left: `${name} is still a member of Pacer.` },
+    { needed: inMail.has(name), run: () => mail.remove(name), already: `${name} is not a member of agent-mail.`,
       left: `${name} is still a member of agent-mail.`, unsure: `${name} may still be a member of agent-mail.` },
   ]);
   print(`Removed ${name} from Pacer and agent-mail; their tokens no longer work.`);
