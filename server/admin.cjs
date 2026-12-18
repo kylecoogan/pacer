@@ -10,7 +10,9 @@ Commands:
   add <name>     Add the member to both services and print both new member tokens
   rotate <name>  Replace the member's token in both services and print the new ones.
                  Also lets a revoked member back in
-  revoke <name>  Stop both member tokens (Pacer keeps the member; agent-mail removes it)
+  revoke <name>  Stop both member tokens. The member stays in both services; rotate lets
+                 them back in. agent-mail does not record a revoke, so this command
+                 cannot tell if one was done before; running it again is harmless
   remove <name>  Remove the member from both services
 
 Settings (environment):
@@ -110,8 +112,10 @@ function services(settings) {
     },
     add: async name => (await mailCall('POST', '/v1/admin/members', { body: { name }, ok: [201], valid: hasToken })).token,
     rotate: async name => (await mailCall('POST', '/v1/admin/members/' + at(name) + '/rotate', { valid: hasToken })).token,
-    // agent-mail has no revoke of its own: removing the member is how it stops a token.
-    revoke: name => mailCall('DELETE', '/v1/admin/members/' + at(name)),
+    // agent-mail has no revoke of its own: issue a new token and drop it here, so nobody holds a working one.
+    async revoke(name) {
+      await mailCall('POST', '/v1/admin/members/' + at(name) + '/rotate', { valid: hasToken });
+    },
     remove: name => mailCall('DELETE', '/v1/admin/members/' + at(name)),
     removeIfThere: name => mailCall('DELETE', '/v1/admin/members/' + at(name), { ok: [200, 404] }),
   };
@@ -170,7 +174,7 @@ async function add(name, both, print) {
 
 // A rotated-out token cannot be brought back, so rotate is not undone: if agent-mail fails after Pacer has
 // rotated, the new Pacer token is still printed and the message says what agent-mail holds. Running rotate
-// again replaces both. A member in Pacer but not in agent-mail (as after revoke) is added to agent-mail.
+// again replaces both. A member in Pacer but not in agent-mail is added to agent-mail.
 async function rotate(name, both, print) {
   const { pacer, mail } = both;
   const { inPacer, inMail } = await survey(both);
@@ -197,20 +201,20 @@ async function rotate(name, both, print) {
       mailState = readmit ? `agent-mail may have added ${name}, with a token that is lost.`
         : `agent-mail may have replaced ${name}'s token, so the old agent-mail token may no longer work.`;
     } else {
-      mailState = readmit ? `${name} is still not a member of agent-mail.` : `The old agent-mail token still works.`;
+      mailState = readmit ? `${name} is still not a member of agent-mail.` : `${name}'s agent-mail token was not changed, so it still works unless it was revoked before.`;
     }
     throw new Stop(EXIT.differ, `${error.message} ${name} has the new Pacer token printed above; the old Pacer token no longer works. ` +
       `${mailState} To issue new tokens in both, ${again}`);
   }
-  print(readmit ? `New tokens for ${name}, who is a member of agent-mail again. Neither service can show these again.`
+  print(readmit ? `New tokens for ${name}, who was missing from agent-mail and is now a member there too. Neither service can show these again.`
     : `New tokens for ${name}; the old ones no longer work. Neither service can show these again.`);
   print(`Pacer token: ${pacerToken}`);
   print(`agent-mail token: ${mailToken}`);
 }
 
-// Revoke and remove cannot be undone either (a new token is not the old one, and removed data is gone),
-// so they skip whatever is already done. If a step fails or its reply is lost, running the command again
-// finishes.
+// Revoke and remove cannot be undone either (a new token is not the old one, and removed data is gone).
+// If a step fails or its reply is lost, running the command again finishes. A step that is not needed gives
+// `already` when an earlier run may have done it: a failure then still leaves the services different.
 async function finish(name, verb, steps) {
   const [first, second] = steps.filter(step => step.needed);
   if (!first) return false;
@@ -219,6 +223,8 @@ async function finish(name, verb, steps) {
     await first.run();
   } catch (error) {
     if (error instanceof Unsure) throw new Stop(EXIT.differ, error.message + again);
+    const already = steps.find(step => !step.needed && step.already)?.already;
+    if (already) throw new Stop(EXIT.differ, `${error.message} ${already} ${first.left}${again}`);
     throw nothingChanged(error);
   }
   if (second) {
@@ -241,16 +247,19 @@ async function revoke(name, both, print) {
   const { pacer, mail } = both;
   const { inPacer, inMail } = await survey(both);
   unknown(name, inPacer, inMail);
-  const changed = await finish(name, 'revoke', [
-    { needed: inPacer.has(name) && inPacer.get(name).hasToken, run: () => pacer.revoke(name),
-      done: `${name}'s Pacer token no longer works.` },
+  const hadToken = inPacer.has(name) && inPacer.get(name).hasToken;
+  await finish(name, 'revoke', [
+    { needed: hadToken, run: () => pacer.revoke(name),
+      done: `${name}'s Pacer token no longer works.`, already: inPacer.has(name) && `${name} has no Pacer token.` },
     { needed: inMail.has(name), run: () => mail.revoke(name),
-      done: `${name}'s agent-mail token no longer works.`, left: `${name}'s agent-mail token still works.`,
+      left: `${name}'s agent-mail token was not changed, so it still works unless it was revoked before.`,
       unsure: `${name}'s agent-mail token may still work.` },
   ]);
-  print(changed ? `Revoked ${name}'s tokens in Pacer and agent-mail.` : `${name} has no working token in Pacer or agent-mail already.`);
-  print(`Pacer keeps ${name} and their last snapshot; agent-mail removes a member to revoke them, and keeps their mail.`);
-  if (inPacer.has(name)) print(`To let ${name} back in, run: node server/admin.cjs rotate ${name}`);
+  const there = [inPacer.has(name) && 'Pacer', inMail.has(name) && 'agent-mail'].filter(Boolean);
+  print(`Revoked ${name} in ${there.join(' and ')}.`);
+  for (const { label } of [pacer, mail].filter(one => !there.includes(one.label))) {
+    print(`${name} is not a member of ${label}, so there was no token to stop there.`);
+  }
 }
 
 async function remove(name, both, print) {

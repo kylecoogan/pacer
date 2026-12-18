@@ -73,7 +73,7 @@ async function startFakeAgentMail({ adminToken }) {
     if (req.method === 'DELETE' && (match = /^\/v1\/admin\/members\/([^/]+)$/.exec(url.pathname))) {
       const name = decodeURIComponent(match[1]);
       if (!members.delete(name)) return json(res, 404, { error: 'No member ' + name + '.' });
-      return json(res, 200, { removed: name });
+      return json(res, 200, { removed: name, kept_as: name + '~1' });
     }
     return json(res, 404, { error: 'No such admin endpoint.' });
   });
@@ -139,7 +139,9 @@ function startAgentMail({ adminToken }) {
 //   true or 'refuse'  answer 503 without forwarding it
 //   'drop'            forward it, then close the connection instead of answering (a lost reply)
 //   'html'            forward it, then answer 200 with an HTML page instead of the service's reply
+// `replies` holds the text of every reply the service gave.
 async function startFaultProxy(target, fault) {
+  const replies = [];
   const server = http.createServer(async (req, res) => {
     const kind = fault(req.method, new URL(req.url, 'http://127.0.0.1').pathname);
     if (kind === true || kind === 'refuse') {
@@ -151,17 +153,18 @@ async function startFaultProxy(target, fault) {
     delete headers.host;
     delete headers['content-length'];
     const answer = await fetch(target + req.url, { method: req.method, headers, body: body || undefined });
-    await answer.arrayBuffer().then(bytes => { answer.bytes = bytes; });
+    const bytes = Buffer.from(await answer.arrayBuffer());
+    replies.push(bytes.toString('utf8'));
     if (kind === 'drop') return res.destroy();
     if (kind === 'html') {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end('<!doctype html><title>Not the service</title>');
     }
     res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') || 'application/json' });
-    res.end(Buffer.from(answer.bytes));
+    res.end(bytes);
   });
   const port = await listen(server);
-  return { url: 'http://127.0.0.1:' + port, stop: () => close(server) };
+  return { url: 'http://127.0.0.1:' + port, replies, stop: () => close(server) };
 }
 
 module.exports = { startAgentMail, startFaultProxy };

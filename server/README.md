@@ -53,8 +53,8 @@ Each member has one name in Pacer and in agent-mail. `admin.cjs` changes both at
 
 ```sh
 node server/admin.cjs add <name>      # adds the member and prints a Pacer token and an agent-mail token
-node server/admin.cjs rotate <name>   # replaces both member tokens and prints the new ones
-node server/admin.cjs revoke <name>   # stops both member tokens
+node server/admin.cjs rotate <name>   # replaces both member tokens and prints the new ones; lets a revoked member back in
+node server/admin.cjs revoke <name>   # stops both member tokens; the member stays in both services
 node server/admin.cjs remove <name>   # removes the member from both services
 ```
 
@@ -67,13 +67,15 @@ Pacer changes first, then agent-mail. If agent-mail then refuses:
 | Command | Result |
 | --- | --- |
 | `add` | The member is taken out of Pacer again, so neither service changes. If that also fails, the command says the member may still be in Pacer |
-| `rotate` | The new Pacer token is printed, and the old agent-mail token still works. Run `rotate` again to replace both |
-| `revoke` | The Pacer token no longer works, and the agent-mail token still works. Run `revoke` again to finish |
+| `rotate` | The new Pacer token is printed, and the agent-mail token is unchanged. Run `rotate` again to replace both |
+| `revoke` | The Pacer token no longer works, and the agent-mail token is unchanged. Run `revoke` again to finish |
 | `remove` | The member is out of Pacer and still in agent-mail. Run `remove` again to finish |
 
-A change whose reply is lost (no answer, a timeout, or a reply that is not the service's JSON) may have been made. Then `add` takes the member out of both services, ignoring a service that does not have them; the other commands exit 3, say the change may have been made, and name the command to run again. A rotated, revoked or removed token cannot be brought back, so those three are finished rather than undone. `revoke` and `remove` skip what is already done, so running them again is safe.
+A change whose reply is lost (no answer, a timeout, or a reply that is not the service's JSON) may have been made. Then `add` takes the member out of both services, ignoring a service that does not have them; the other commands exit 3, say the change may have been made, and name the command to run again. A rotated, revoked or removed token cannot be brought back, so those three are finished rather than undone. Running `revoke` or `remove` again is safe.
 
-agent-mail has no revoke that keeps the member: `revoke` removes the member there, and agent-mail keeps their mail. Pacer keeps the member and their last snapshot. To let a revoked member back in, run `rotate`: it issues a new Pacer token and adds the member to agent-mail again.
+After `revoke`, the member is still registered in both services, with their Pacer snapshot and their mail, and no one holds a working token. Pacer deletes the token. agent-mail has no revoke of its own, so the command replaces the token there and throws the new one away without showing it. agent-mail does not record this as a revoke: its member list looks the same, and the command cannot tell whether a member was revoked there before. Running `revoke` again is harmless. If the member is missing from one service, the command stops the token in the other and says so.
+
+To let a revoked member back in, run `rotate`. It prints new tokens for both services and keeps the snapshot and mail. `rotate` also adds a member to agent-mail if only Pacer has them.
 
 Exit codes: 0 done; 1 refused, nothing changed; 2 a bad command, name or setting, nothing changed; 3 the two services now differ or may differ, and the message says how and what to run next.
 
@@ -99,7 +101,7 @@ To try it by hand, set `PACER_ADMIN_TOKEN` to a made-up value and run `node serv
 
 The admin command's tests (`tests/server/admin-both.test.cjs`) run against a small stand-in for agent-mail's admin API. To run them against agent-mail itself, set `AGENT_MAIL_DIR` to a clone of agent-mail with its dependencies installed. The tests then start it with `wrangler dev` on this computer, which needs no Cloudflare account. CI uses the stand-in only.
 
-Last run against agent-mail itself: 2026-12-18, agent-mail `team-mode` at commit `d07f0bd`, on Windows with Node 24. In PowerShell, `$env:AGENT_MAIL_DIR = '<agent-mail clone>'; node --test tests/server/admin-both.test.cjs` passed all 22 tests.
+Last run against agent-mail itself: 2026-12-18, agent-mail `team-mode` at commit `f11eafc`, on Windows with Node 24. In PowerShell, `$env:AGENT_MAIL_DIR = '<agent-mail clone>'; node --test tests/server/admin-both.test.cjs` passed all 24 tests.
 
 ## Deploy
 

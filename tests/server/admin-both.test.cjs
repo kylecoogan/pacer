@@ -152,17 +152,30 @@ test('rotate changes nothing when the member is missing from Pacer', async () =>
   assert.ok(await mailTokenWorks(added.data.token), 'the agent-mail token was not replaced');
 });
 
-test('rotate lets a revoked member back in to both services', async () => {
+test('rotate lets a revoked member back in to both services and keeps their Pacer snapshot', async () => {
   const name = fresh();
-  await addBoth(name);
+  const tokens = await addBoth(name);
+  const sent = await call(pacer.url, 'PUT', '/v1/snapshots/' + name, tokens.pacer,
+    { version: 1, reportedAt: new Date().toISOString(), data: { marker: name } });
+  assert.equal(sent.status, 200, JSON.stringify(sent.data));
   const revoked = await admin(['revoke', name]);
   assert.equal(revoked.code, 0, revoked.err);
-  assert.match(revoked.out, new RegExp('back in, run: node server/admin\\.cjs rotate ' + name));
+  const result = await admin(['rotate', name]);
+  assert.equal(result.code, 0, result.err);
+  const back = tokenAfter(result.out, 'Pacer');
+  assert.ok(await pacerTokenWorks(back));
+  assert.ok(await mailTokenWorks(tokenAfter(result.out, 'agent-mail')));
+  const kept = await call(pacer.url, 'GET', '/v1/snapshots/' + name, back);
+  assert.deepEqual(kept.data.snapshot.data, { marker: name });
+});
+
+test('rotate adds a member to agent-mail when only Pacer has them', async () => {
+  const name = fresh();
+  assert.equal((await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name })).status, 201);
   const result = await admin(['rotate', name]);
   assert.equal(result.code, 0, result.err);
   assert.ok(await pacerTokenWorks(tokenAfter(result.out, 'Pacer')));
   assert.ok(await mailTokenWorks(tokenAfter(result.out, 'agent-mail')));
-  assert.ok((await mailMembers()).includes(name));
 });
 
 test('add whose agent-mail reply is lost takes the member out of both services again', async () => {
@@ -238,7 +251,7 @@ test('rotate whose reply is lost says the token may have changed, and running it
 test('revoke whose agent-mail reply is lost says it may have changed, and running it again finishes', async () => {
   const name = fresh();
   const tokens = await addBoth(name);
-  const proxy = await startFaultProxy(mail.url, method => method === 'DELETE' && 'drop');
+  const proxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route.endsWith('/rotate') && 'drop');
   let result;
   try {
     result = await admin(['revoke', name], { mailUrl: proxy.url });
@@ -280,7 +293,7 @@ test('rotate prints the new Pacer token and says which token works when agent-ma
   const newPacer = tokenAfter(result.out, 'Pacer');
   assert.ok(newPacer, 'the new Pacer token is not lost');
   assert.equal(tokenAfter(result.out, 'agent-mail'), undefined);
-  assert.match(result.err, /old agent-mail token still works/);
+  assert.match(result.err, /agent-mail token was not changed, so it still works unless it was revoked before/);
   assert.match(result.err, new RegExp('node server/admin\\.cjs rotate ' + name));
   assert.ok(await pacerTokenWorks(newPacer));
   assert.ok(!(await pacerTokenWorks(old.pacer)));
@@ -292,30 +305,62 @@ test('rotate prints the new Pacer token and says which token works when agent-ma
   assert.ok(!(await mailTokenWorks(old.mail)));
 });
 
-test('revoke stops both member tokens; Pacer keeps the member, agent-mail removes it', async () => {
+test('revoke stops both member tokens, keeps the member in both, and never shows the discarded token', async () => {
   const name = fresh();
   const tokens = await addBoth(name);
-  const result = await admin(['revoke', name]);
-  assert.equal(result.code, 0, result.err);
-  assert.ok(!(await pacerTokenWorks(tokens.pacer)));
-  assert.ok(!(await mailTokenWorks(tokens.mail)));
-  assert.ok((await pacerMembers()).includes(name), 'Pacer keeps the member and their last snapshot');
-  assert.ok(!(await mailMembers()).includes(name), 'agent-mail has no revoke without removing');
-  assert.match(result.out, new RegExp('back in, run: node server/admin\\.cjs rotate ' + name));
+  const proxy = await startFaultProxy(mail.url, () => false);
+  try {
+    // The second run must be as harmless as the first, and must not claim the member was already revoked.
+    for (const run of ['first', 'again']) {
+      const result = await admin(['revoke', name], { mailUrl: proxy.url });
+      assert.equal(result.code, 0, run + ': ' + result.err);
+      assert.equal(result.out.trim(), `Revoked ${name} in Pacer and agent-mail.`, run);
+      assert.equal(result.err, '', run);
+      assert.ok((await pacerMembers()).includes(name), run);
+      assert.ok((await mailMembers()).includes(name), run);
+      assert.ok(!(await pacerTokenWorks(tokens.pacer)), run);
+      assert.ok(!(await mailTokenWorks(tokens.mail)), run);
+      const members = (await call(pacer.url, 'GET', '/v1/members', PACER_ADMIN)).data.members;
+      assert.equal(members.find(member => member.name === name).hasToken, false, run);
+    }
+  } finally {
+    await proxy.stop();
+  }
+  const discarded = proxy.replies.map(reply => JSON.parse(reply).token).filter(Boolean);
+  assert.equal(discarded.length, 2, 'agent-mail issued a token on each run');
+  for (const token of discarded) assert.ok(!outputs.some(output => output.includes(token)), 'a discarded token was printed');
+});
+
+test('revoke says when one service does not have the member, and stops the token in the other', async () => {
+  const inPacer = fresh(), inMail = fresh();
+  const pacerOnly = await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name: inPacer });
+  const mailOnly = await call(mail.url, 'POST', '/v1/admin/members', MAIL_ADMIN, { name: inMail });
+  const first = await admin(['revoke', inPacer]);
+  assert.equal(first.code, 0, first.err);
+  assert.match(first.out, /not a member of agent-mail, so there was no token to stop there/);
+  assert.ok(!(await pacerTokenWorks(pacerOnly.data.token)));
+  assert.ok(!(await mailMembers()).includes(inPacer));
+  const second = await admin(['revoke', inMail]);
+  assert.equal(second.code, 0, second.err);
+  assert.match(second.out, /not a member of Pacer, so there was no token to stop there/);
+  assert.ok(!(await mailTokenWorks(mailOnly.data.token)));
 });
 
 test('revoke run again finishes the job when agent-mail failed part way', async () => {
   const name = fresh();
   const tokens = await addBoth(name);
-  const proxy = await startFaultProxy(mail.url, method => method === 'DELETE');
+  const proxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route.endsWith('/rotate'));
   let result;
   try {
     result = await admin(['revoke', name], { mailUrl: proxy.url });
+    const still = await admin(['revoke', name], { mailUrl: proxy.url });
+    assert.equal(still.code, 3, 'a second failure still leaves the services different: ' + still.err);
+    assert.match(still.err, /has no Pacer token.*agent-mail token was not changed/s);
   } finally {
     await proxy.stop();
   }
   assert.equal(result.code, 3, result.err);
-  assert.match(result.err, /Pacer token no longer works.*agent-mail token still works/s);
+  assert.match(result.err, /Pacer token no longer works.*agent-mail token was not changed/s);
   assert.ok(!(await pacerTokenWorks(tokens.pacer)));
   assert.ok(await mailTokenWorks(tokens.mail), 'as the message says');
   const again = await admin(['revoke', name]);
