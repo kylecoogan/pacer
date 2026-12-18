@@ -23,6 +23,7 @@ npm start
 | `src/mobile/` | Phone sharing, pairing and controls |
 | `collectors/` | Code that reads the provider tools on [Windows](../collectors/windows/README.md) and macOS |
 | `platform/windows/` | The installer and [native helpers](../platform/windows/README.md) |
+| `server/` | The team [sync server](../server/README.md), a Cloudflare Worker that also runs locally in tests. It is not part of the app |
 | `tests/` | Tests and made-up readings, grouped by feature |
 | `tools/` | Build, packaging, screenshots and the repository check |
 
