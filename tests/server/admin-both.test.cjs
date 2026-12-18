@@ -121,7 +121,7 @@ test('add takes the member out of Pacer again when agent-mail refuses the add', 
   try {
     const result = await admin(['add', name], { mailUrl: proxy.url });
     assert.equal(result.code, 1, result.err);
-    assert.match(result.err, /agent-mail refused.*removed from Pacer again\. Nothing changed/s);
+    assert.match(result.err, /agent-mail refused.*taken out of Pacer again\. Nothing changed/s);
     assert.doesNotMatch(result.out, /token:/, 'no member token is handed out');
   } finally {
     await proxy.stop();
@@ -143,13 +143,127 @@ test('rotate replaces the member token in both services', async () => {
   assert.ok(!(await mailTokenWorks(old.mail)), 'old agent-mail token refused');
 });
 
-test('rotate changes nothing when the member is missing from one service', async () => {
+test('rotate changes nothing when the member is missing from Pacer', async () => {
   const name = fresh();
-  const added = await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name });
+  const added = await call(mail.url, 'POST', '/v1/admin/members', MAIL_ADMIN, { name });
   const result = await admin(['rotate', name]);
   assert.equal(result.code, 1, result.err);
-  assert.match(result.err, /not a member of agent-mail/);
-  assert.ok(await pacerTokenWorks(added.data.token), 'the Pacer token was not replaced');
+  assert.match(result.err, /not a member of Pacer/);
+  assert.ok(await mailTokenWorks(added.data.token), 'the agent-mail token was not replaced');
+});
+
+test('rotate lets a revoked member back in to both services', async () => {
+  const name = fresh();
+  await addBoth(name);
+  const revoked = await admin(['revoke', name]);
+  assert.equal(revoked.code, 0, revoked.err);
+  assert.match(revoked.out, new RegExp('back in, run: node server/admin\\.cjs rotate ' + name));
+  const result = await admin(['rotate', name]);
+  assert.equal(result.code, 0, result.err);
+  assert.ok(await pacerTokenWorks(tokenAfter(result.out, 'Pacer')));
+  assert.ok(await mailTokenWorks(tokenAfter(result.out, 'agent-mail')));
+  assert.ok((await mailMembers()).includes(name));
+});
+
+test('add whose agent-mail reply is lost takes the member out of both services again', async () => {
+  const name = fresh();
+  const proxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route === '/v1/admin/members' && 'drop');
+  let result;
+  try {
+    result = await admin(['add', name], { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.err, /No reply from agent-mail.*Nothing changed/s);
+  assert.doesNotMatch(result.out, /token:/);
+  assert.ok(!(await pacerMembers()).includes(name), 'taken out of Pacer');
+  assert.ok(!(await mailMembers()).includes(name), 'taken out of agent-mail, which had added it');
+});
+
+test('add whose Pacer reply is not JSON takes the member out of Pacer again, without a stack trace', async () => {
+  const name = fresh();
+  const proxy = await startFaultProxy(pacer.url, (method, route) => method === 'POST' && route === '/v1/members' && 'html');
+  let result;
+  try {
+    result = await admin(['add', name], { pacerUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.err, /Pacer answered HTTP 200 without the expected JSON.*Nothing changed/s);
+  assert.doesNotMatch(result.err, /TypeError|\n\s+at /);
+  assert.ok(!(await pacerMembers()).includes(name));
+  assert.ok(!(await mailMembers()).includes(name));
+});
+
+test('a service address that answers with a web page is refused cleanly', async () => {
+  const page = await startFaultProxy(mail.url, () => 'html');
+  let result;
+  try {
+    result = await admin(['add', fresh()], { mailUrl: page.url });
+  } finally {
+    await page.stop();
+  }
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.err, /agent-mail answered HTTP 200 without the expected JSON/);
+  assert.doesNotMatch(result.err, /TypeError|\n\s+at /);
+});
+
+test('rotate whose reply is lost says the token may have changed, and running it again recovers', async () => {
+  for (const [service, route] of [['pacer', '/token'], ['mail', '/rotate']]) {
+    const name = fresh();
+    const old = await addBoth(name);
+    const target = service === 'pacer' ? pacer.url : mail.url;
+    const proxy = await startFaultProxy(target, (method, path) => method === 'POST' && path.endsWith(route) && 'drop');
+    let result;
+    try {
+      result = await admin(['rotate', name], service === 'pacer' ? { pacerUrl: proxy.url } : { mailUrl: proxy.url });
+    } finally {
+      await proxy.stop();
+    }
+    assert.equal(result.code, 3, service + ': ' + result.err);
+    assert.match(result.err, /may have/, service);
+    assert.doesNotMatch(result.err, /still works/, service + ': no claim the old token works');
+    assert.match(result.err, new RegExp('node server/admin\\.cjs rotate ' + name));
+    if (service === 'mail') assert.ok(await pacerTokenWorks(tokenAfter(result.out, 'Pacer')), 'the new Pacer token is printed');
+    const again = await admin(['rotate', name]);
+    assert.equal(again.code, 0, again.err);
+    assert.ok(await pacerTokenWorks(tokenAfter(again.out, 'Pacer')));
+    assert.ok(await mailTokenWorks(tokenAfter(again.out, 'agent-mail')));
+    assert.ok(!(await mailTokenWorks(old.mail)));
+  }
+});
+
+test('revoke whose agent-mail reply is lost says it may have changed, and running it again finishes', async () => {
+  const name = fresh();
+  const tokens = await addBoth(name);
+  const proxy = await startFaultProxy(mail.url, method => method === 'DELETE' && 'drop');
+  let result;
+  try {
+    result = await admin(['revoke', name], { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(result.code, 3, result.err);
+  assert.match(result.err, /may have/);
+  assert.match(result.err, new RegExp('node server/admin\\.cjs revoke ' + name));
+  const again = await admin(['revoke', name]);
+  assert.equal(again.code, 0, again.err);
+  assert.ok(!(await pacerTokenWorks(tokens.pacer)));
+  assert.ok(!(await mailTokenWorks(tokens.mail)));
+});
+
+test('remove and revoke accept a Pacer member whose name only Pacer allows', async () => {
+  for (const [command, name] of [['remove', '_x' + seq++], ['revoke', 'y'.repeat(40)]]) {
+    const added = await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name });
+    assert.equal(added.status, 201);
+    const result = await admin([command, name]);
+    assert.equal(result.code, 0, command + ': ' + result.err);
+    assert.ok(!(await pacerTokenWorks(added.data.token)), command);
+  }
+  const strict = await admin(['add', '_x' + seq++]);
+  assert.equal(strict.code, 2, 'add still uses the rule both services accept');
 });
 
 test('rotate prints the new Pacer token and says which token works when agent-mail fails part way', async () => {
@@ -187,7 +301,7 @@ test('revoke stops both member tokens; Pacer keeps the member, agent-mail remove
   assert.ok(!(await mailTokenWorks(tokens.mail)));
   assert.ok((await pacerMembers()).includes(name), 'Pacer keeps the member and their last snapshot');
   assert.ok(!(await mailMembers()).includes(name), 'agent-mail has no revoke without removing');
-  assert.match(result.out, new RegExp('remove ' + name + ', then add ' + name));
+  assert.match(result.out, new RegExp('back in, run: node server/admin\\.cjs rotate ' + name));
 });
 
 test('revoke run again finishes the job when agent-mail failed part way', async () => {
@@ -261,7 +375,7 @@ test('add says the services differ when the rollback in Pacer fails too', async 
   try {
     const result = await admin(['add', name], { mailUrl: mailProxy.url, pacerUrl: pacerProxy.url });
     assert.equal(result.code, 3, result.err);
-    assert.match(result.err, new RegExp(name + ' is now in Pacer only\\. Run: node server/admin\\.cjs remove ' + name));
+    assert.match(result.err, new RegExp(name + ' may still be a member of Pacer\\. Run: node server/admin\\.cjs remove ' + name));
   } finally {
     await Promise.all([mailProxy.stop(), pacerProxy.stop()]);
   }

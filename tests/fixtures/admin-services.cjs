@@ -135,9 +135,14 @@ function startAgentMail({ adminToken }) {
 
 // Forwards every request to `target`, except those `refuse(method, path)` picks, which get a 503.
 // Tests use it to make a service fail after the command's first checks have passed.
-async function startFaultProxy(target, refuse) {
+// `fault(method, path)` picks what goes wrong with a request:
+//   true or 'refuse'  answer 503 without forwarding it
+//   'drop'            forward it, then close the connection instead of answering (a lost reply)
+//   'html'            forward it, then answer 200 with an HTML page instead of the service's reply
+async function startFaultProxy(target, fault) {
   const server = http.createServer(async (req, res) => {
-    if (refuse(req.method, new URL(req.url, 'http://127.0.0.1').pathname)) {
+    const kind = fault(req.method, new URL(req.url, 'http://127.0.0.1').pathname);
+    if (kind === true || kind === 'refuse') {
       return json(res, 503, { error: 'unavailable', message: 'Refused by the test proxy.' });
     }
     let body = '';
@@ -146,8 +151,14 @@ async function startFaultProxy(target, refuse) {
     delete headers.host;
     delete headers['content-length'];
     const answer = await fetch(target + req.url, { method: req.method, headers, body: body || undefined });
+    await answer.arrayBuffer().then(bytes => { answer.bytes = bytes; });
+    if (kind === 'drop') return res.destroy();
+    if (kind === 'html') {
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end('<!doctype html><title>Not the service</title>');
+    }
     res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') || 'application/json' });
-    res.end(Buffer.from(await answer.arrayBuffer()));
+    res.end(Buffer.from(answer.bytes));
   });
   const port = await listen(server);
   return { url: 'http://127.0.0.1:' + port, stop: () => close(server) };
