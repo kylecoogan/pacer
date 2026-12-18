@@ -57,10 +57,10 @@ async function main([command, name]) {
   const tokens = { pacerToken: env.PACER_ADMIN_TOKEN, mailToken: env.AGENT_MAIL_ADMIN_TOKEN };
   const { pacer } = services({ ...tokens, pacerUrl });
   if (command === 'health') {
-    const deadline = Date.now() + waitMs;
-    const { api } = await eventually(deadline, () => askHealth(pacerUrl));
+    const { api } = await eventually(Date.now() + waitMs, () => askHealth(pacerUrl));
     console.log(`  The Pacer sync server answered at ${pacerUrl} (API version ${api}).`);
-    await eventually(deadline, () => pacer.members());
+    // A wait of its own: a slow new address must not use up the time a new token needs.
+    await eventually(Date.now() + waitMs, () => pacer.members());
     console.log('  It accepts your admin token.');
     return;
   }

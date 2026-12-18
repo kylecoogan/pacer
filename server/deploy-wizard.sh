@@ -397,6 +397,11 @@ else
   calls add "$PACER_MEMBER" || stop "No Pacer token was received for $PACER_MEMBER." "$again"
 fi
 
+# An earlier run may have stopped after agent-mail made its token and before anyone saved it.
+if [[ "$in_mail" == yes && "${mail_name%%.*}" != "$PACER_MEMBER" ]]; then
+  SKIPPED+=("only if $PACER_MEMBER has no working agent-mail token: issue one with agent-mail's own deploy wizard and the same name")
+fi
+
 if [[ -n "$issued" ]]; then
   printf '\n'
   say "Now connect Pacer. Its token is shown only this once."

@@ -227,6 +227,9 @@ test('a rerun keeps the admin token, and replaces the Pacer token only when aske
   assert.match(kept.out, /kyle is already a member of Pacer/);
   assert.doesNotMatch(kept.out, /Pacer token: /);
   assert.match(kept.out, /still to do by hand[^]*no new Pacer token was issued/);
+  // This computer has no saved agent-mail name, so an earlier run may have lost that token.
+  assert.match(first.out, /still to do by hand[^]*no working agent-mail token/);
+  assert.match(kept.out, /still to do by hand[^]*no working agent-mail token/);
   assert.equal(w.secret(), admin);
   assert.ok(await pacerWorks(w, firstToken));
 
