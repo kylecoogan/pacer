@@ -73,7 +73,7 @@ Choose a connection, show the QR code and scan it with your phone’s camera. Op
 
 Open **Local agents** directly from the dashboard. There, choose which user profiles should receive guidance. Saving installs a per-user command in the .local/bin folder in your home directory. Pacer can add a marked instruction to Codex, Claude Code, Antigravity and Copilot CLI profiles. When you enable automatic warnings, Pacer also adds user prompt hooks for Codex and Claude Code and a session-start hook for Antigravity. Copilot CLI uses instructions. Start a fresh session after changes. Review the Codex hook with /hooks in Codex. Some hosts restrict hooks or require a separate approval.
 
-The command reads a small local report in the .pacer folder in your home directory. It contains the selected budgets, readings, reset times and preferences. The CLI does not contact providers, store prompts or sign you in. An agent that reads it can include this summary in its own context. Uncheck an agent and save to unlink it. Turn agent access off and save to remove Pacer’s links and command. If team mode is on, the command stays, because team commands use it. The command can also disconnect itself.
+The command reads a small local report in the .pacer folder in your home directory. It contains the selected budgets, readings, reset times and preferences. The CLI does not contact providers, store prompts or sign you in. The automatic warning uses only the session’s ID from your prompt’s data. It keeps a one-way code of that ID and the numbers it last mentioned, so each session is told once. An agent that reads it can include this summary in its own context. Uncheck an agent and save to unlink it. Turn agent access off and save to remove Pacer’s links and command. If team mode is on, the command stays, because team commands use it. The command can also disconnect itself.
 
 ```
 pacer status
@@ -85,7 +85,9 @@ pacer agents disconnect
 
 If the command isn't on your PATH, use & "$HOME\.local\bin\pacer.cmd" in PowerShell or "$HOME/.local/bin/pacer" in Git Bash or on Mac in place of pacer. On Windows, Pacer installs both pacer.cmd and a plain pacer script for Git Bash. If another program already has a file named pacer there, Pacer leaves it alone and installs only pacer.cmd. In that case, use "$HOME/.local/bin/pacer.cmd" in Git Bash.
 
-Interactive advice lets you decide. During unattended work, preferences control how early to warn, what to keep in reserve, how many agents to suggest per batch and whether to consider another approved provider. Specify --locked to stay with one provider. Advice does not override permissions, run agents or guarantee a batch will fit.
+In a conversation, the answer lists three or four options that fit the numbers when there is a real choice, with one suggested and why. Doing more is among them when there is room. The agent should offer them to you again when usage, the reset or your schedule has changed. An earlier choice is only a starting point. The pace assumes your usual hours, so tell the agent when you will be away or have extra time.
+
+A low five-hour or Fable limit is a note, not a stop. Three things are fixed: a limit at 0%, a missing reading, and what you set in Pacer, such as your maximum number of agents. Estimates use the week’s average pace so far, need a day of data and are marked as estimates. During unattended work, preferences control how early to warn, what to keep in reserve, how many agents to suggest per batch and whether to consider another approved provider. Specify --locked to stay with one provider. Advice does not override permissions, run agents or guarantee a batch will fit.
 
 ### When a reading is old or missing
 

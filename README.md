@@ -14,19 +14,26 @@ Pacer is a local desktop app that puts Codex, Claude and Gemini usage on one das
 
 In **Local agents**, choose which agents to link, save and start a new session. Linking is optional. Pacer installs a local command and adds a short instruction to the selected profiles asking agents to run `pacer plan --json` before a big task or a new batch of workers.
 
-In the example above, Codex has used 60% of the week and the plan calls for 50%. The same request for three workers gets two different recommendations. These are the last lines of the human-readable CLI output.
+In the example above, Codex has used 60% of the week and the plan calls for 50%. The same request for three workers gets two different recommendations. These are the last lines of the human-readable CLI output, with example numbers.
 
 ```console
 > pacer plan --provider Codex --workers 3
-ASK · Codex — usage is ahead of plan. Ask whether to slow down or use Gemini or Claude. Let the user decide.
+ASK · Codex — usage is ahead of plan. Offer the user the options and let them decide. Keep agreed work going meanwhile. Suggested: Slow down. Reason: usage is 10 points ahead of plan and the reset is 3 days away.
+Options for the user:
+1. Do more now — Run up to 3 agents at once (your maximum). You are already 10 points ahead of plan, so later days get less.
+2. Keep the pace — Carry on with up to 3 agents at once. At this week’s average pace, the week runs out around Sun 12:00 PM, 8 h before the reset (estimate).
+3. Slow down (suggested) — One agent at a time, in smaller steps. The work takes longer and more is left for the rest of the week.
+4. Use Gemini for this work — Gemini is in your allowed list and has 72% of its week left. It starts only with your yes.
+The pace assumes the user’s usual hours. Time away or extra time today can make another option fit better.
 
 > pacer plan --provider Codex --workers 3 --mode autonomous
 SLOW · Codex — usage is ahead of plan. Use one worker at a time and recheck after this step. Up to 1 new worker.
+Suggestion · Run one agent at a time and check again after this step. Reason: usage is 10 points ahead of plan.
 ```
 
-**When you're there**, the agent can ask how you want to proceed. **When you've authorized unattended work**, your preferences tell it whether to slow down, pause or continue. Choose a weekly reserve, the number of new workers and which providers it can suggest. Use `--locked` to keep a particular provider.
+**When you're there**, the agent offers you three or four options that fit the numbers, including doing more when there is room, and you choose. An earlier choice is a starting point, not a rule. Tell the agent when your day is different, for example when you are away this afternoon, because the plan assumes your usual hours. **When you've authorized unattended work**, there is nobody to ask: the agent gets the facts and a suggestion based on your preferences, and decides. Choose a weekly reserve, the number of new workers and which providers it can suggest. Use `--locked` to keep a particular provider.
 
-**Optional warnings** use hooks. On each prompt, Codex and Claude Code can receive a warning if usage is ahead of plan or a budget is low or spent. Antigravity checks at session start. Copilot CLI uses the instruction alone. [Set up and review agent access](docs/getting-started.md#optional-local-agents).
+**Optional warnings** use hooks. On each prompt, Codex and Claude Code check for a choice: usage ahead of plan, a low or spent budget, or usage that the next reset would throw away. Each session gets the options once, and again after a real change. Antigravity checks at session start. Copilot CLI uses the instruction alone. [Set up and review agent access](docs/getting-started.md#optional-local-agents).
 
 ![Local agents settings with linked agents, unattended preferences and a suggestion to run one agent at a time](docs/images/agents.png)
 

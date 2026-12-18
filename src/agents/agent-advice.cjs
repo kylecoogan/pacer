@@ -33,11 +33,12 @@ const handoffOptions={
 };
 const handoffSettings=Object.keys(handoffOptions);
 // Handoff advice is always unattended and locked to one provider, so switch cannot occur.
-// No requested provider, pause, verify and a provider outside the allow-list all mean no.
+// No requested provider, pause, verify and a provider outside the allow-list all mean no. It uses decide, not plan:
+// nobody is there when a teammate's usage is spent, so a low limit keeps its stricter answer here.
 function handoff(report,options={},now=Date.now()){
  const provider=options.model==='fable'?'Claude':names.includes(options.provider)?options.provider:null;
  if(!provider)return {handoff:false,answer:null};
- const answer=plan(report,{...options,provider,mode:'autonomous',locked:true},now);
+ const answer=explain(decide(report,{...options,provider,mode:'autonomous',locked:true},now),report,options,now,'their');
  const setting=preferences(report?.preferences).handoff;
  return {handoff:handoffOptions[setting].accepts.includes(answer.action),answer};
 }
@@ -136,7 +137,8 @@ function oldNumbers(known){
  return 'Last known numbers, not current: '+parts.join(', ')+'. '+(zero?'A limit at 0% stays used up until it resets. ':'');
 }
 const carryOn='Check again in a minute. Until then, keep new work small and say how old the numbers are. Do not ask the user to update Pacer.';
-function plan(report,options={},now=Date.now()){
+// The action, worker count and message for a request.
+function decide(report,options={},now=Date.now()){
  const scope=options.model==='fable',mode=options.mode==='autonomous'?'autonomous':'interactive';
  const requested=scope?'Claude':names.includes(options.provider)?options.provider:null;
  const lock=scope||options.locked===true;
@@ -187,4 +189,163 @@ function plan(report,options={},now=Date.now()){
  if(['spent','unscheduled'].includes(chosen.state)&&prefs.whenSpent==='solo')return finish('solo',why+'Work alone. Do not start another agent.');
  return finish('pause',why+'Keep progress and pause new heavy work. Recheck before resuming.');
 }
-module.exports={plan,handoff,handoffOptions,handoffSettings,preferences,names,ageLimit,reasons};
+
+// --- Facts, suggestion and options (#16) ---
+// Pacer gives facts and a suggestion. The agent decides with the user, or alone when it works unattended.
+const hour=3600000,week=7*24*hour;
+const clock=(t,zone=false)=>new Date(t).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit',...(zone?{timeZoneName:'short'}:{})});
+function span(ms){
+ const minutes=Math.max(0,Math.round(ms/60000));
+ if(minutes<90)return minutes+' min';
+ return ms<48*hour?Math.round(ms/hour)+' h':Math.round(ms/(24*hour))+' days';
+}
+const at=(t,now)=>clock(t)+' (in '+span(t-now)+')';
+const agents=n=>n+' agent'+(n===1?'':'s');
+const points=n=>Number(Math.abs(n).toFixed(1));
+const percent=n=>Number(n.toFixed(1))+'%';
+const note='The pace assumes the user’s usual hours. Time away or extra time today can make another option fit better.';
+const limitNames={week:'week',today:'budget for today','five-hour':'five-hour limit',fable:'Fable limit'};
+// The limits that matter to this request, whether their numbers are current or not.
+function limitsOf(p,fable,reserve,now){
+ const row=(limit,left,resetAt,total=100)=>({limit,left,resetAt:resetAt??null,
+  secondsUntilReset:resetAt&&Date.parse(resetAt)>now?Math.round((Date.parse(resetAt)-now)/1000):null,
+  status:left==null?'unverified':left<=0?'used-up':limit==='week'?(left<=reserve?'reserved':'ok'):left<=total*.1?'low':'ok'});
+ const old=p.old?p.lastKnown:null,zero=w=>w?.left===0?0:null;
+ return [{...row('week',p.weekLeft??zero({left:old?.weekLeft}),p.resetAt),aheadBy:p.aheadBy},
+  {...row('today',p.todayLeft,p.dayEnds,p.budget??100),budget:p.budget,estimated:p.estimated},
+  ...(p.session||old?.session||p.reasons.includes('five-hour-unverified')?[row('five-hour',p.session?.left??zero(old?.session),p.session?.resetAt??old?.session?.resetAt)]:[]),
+  ...(fable?[row('fable',p.fable?.left??zero(old?.fable),p.fable?.resetAt??old?.fable?.resetAt)]:[])];
+}
+// What nobody can argue with: a limit at 0, numbers nobody has, and what the user set in Pacer.
+function hardFactsOf(result,p,limits,prefs,cap,whose,now){
+ const facts=[];
+ for(const l of limits)if(l.status==='used-up'&&l.limit!=='today')facts.push({kind:'used-up',limit:l.limit,
+  text:p.name+': the '+limitNames[l.limit]+' is used up until '+(l.resetAt?at(Date.parse(l.resetAt),now):'its reset')+'.'});
+ if(result.action==='verify'&&result.reason!=='excluded')facts.push({kind:'unverified',limit:null,
+  text:(result.provider??'Usage')+': '+(reasons[result.reason]??'no current reading')+'. Do not treat it as available.'});
+ if(result.reason==='excluded')facts.push({kind:'user-setting',limit:null,text:result.provider+' is outside the providers allowed for this task and in Pacer.'});
+ if(result.reason==='weekly-reserve')facts.push({kind:'user-setting',limit:'week',text:'The user keeps '+prefs.reserve+'% of the week in reserve, and '+percent(p.weekLeft)+' is left.'});
+ if(cap)facts.push({kind:'user-setting',limit:null,text:agents(cap.maximum)+', not '+cap.requested+': '+whose+' maximum is '+cap.maximum+'.'});
+ return facts;
+}
+// How the week ends at its average pace so far. Less than a day of data supports no estimate. A refill starts the count again.
+function forecast(p,row,reserve,now){
+ const reset=Date.parse(p.resetAt),refilled=past(row?.refill?.at,now)&&valid(row.refill.left,0,100)&&row.refill.at>reset-week?row.refill:null;
+ const ran=now-(refilled?.at??reset-week),used=(refilled?.left??100)-p.weekLeft,left=reset-now;
+ const known=ran>=24*hour&&used>0,spare=known?p.weekLeft-used/ran*left:null;
+ return {left,spare,near:left<=48*hour,runsOut:known&&spare<0?now+p.weekLeft/(used/ran):null,
+  // Usage the reset would throw away, beyond the reserve.
+  unused:known&&left<=48*hour&&spare-reserve>=5?spare-reserve:null};
+}
+const lighter={Claude:'a lighter Claude model, such as Sonnet or Haiku',Codex:'a smaller Codex model',Gemini:'a lighter Gemini model'};
+// 3 or 4 choices for the user that fit the numbers, one of them suggested. No real choice gives an empty list.
+// Each: id, label, means, provider, model, workers (new agents at once), startAt, needsApproval, suggested.
+// Never here: a provider outside the allowed lists, a limit at 0, usage below the reserve, purchases or banked resets.
+function optionsFor(result,p,row,prefs,workers,fable,now){
+ if(result.mode!=='interactive'||result.action==='verify')return null;
+ const name=p.name,f=forecast(p,row,prefs.reserve,now),max=prefs.maxWorkers,low=p.reasons.filter(r=>r.startsWith('low-')&&r!=='low-today');
+ const reset=Date.parse(p.resetAt),session=p.session,sessionReset=session&&Date.parse(session.resetAt);
+ const own=!p.old&&p.weekLeft>prefs.reserve&&(!row.session||session?.left>0);
+ const behind=p.aheadBy!=null&&p.aheadBy<=-prefs.warnAhead,over=p.aheadBy>=prefs.warnAhead;
+ const fableLow=fable&&!(p.fable?.left>10),fableGone=fable&&p.fable?.left===0,sessionLow=session&&session.left<=10;
+ const room=own&&p.weekLeft-prefs.reserve>=5,model=fable?fableLow?'Opus':'Fable':null;
+ const option=(id,label,means,extra={})=>({id,label,means,provider:name,model,workers,startAt:null,needsApproval:false,suggested:false,...extra});
+ const estimate=f.spare===null?'':f.runsOut?' At this week’s average pace, the week runs out around '+clock(f.runsOut)+', '+span(reset-f.runsOut)+' before the reset (estimate).':
+  ' At this week’s average pace, about '+Math.round(f.spare)+'% is left unused at the reset (estimate).';
+ const size=max===1?'Keep one agent busy with bigger steps':'Run up to '+agents(max)+' at once (your maximum)';
+ const cost=f.unused!==null?' This uses what the reset would otherwise throw away.':behind?' You are '+points(p.aheadBy)+' points behind plan, so there is room.':
+  p.state==='spent'||p.state==='unscheduled'?' Today’s budget is used, so it comes out of later days.':over?' You are already '+points(p.aheadBy)+' points ahead of plan, so later days get less.':
+  ' It can use up part of what is planned for later days.';
+ const onOpus=model==='Opus'?' with Opus':'';
+ const make={
+  more:()=>room&&(sessionLow?option('more','Do more after '+clock(sessionReset)+onOpus,'The five-hour limit resets then. '+size+' from that point.'+cost,{workers:max,startAt:session.resetAt}):
+   option('more','Do more now'+onOpus,size+'.'+(onOpus?' Opus does not use the Fable limit.':'')+cost,{workers:max,needsApproval:!!onOpus})),
+  keep:()=>own&&!fableGone&&(low.length?option('keep','Keep going until the limit runs out',(fableLow?'Fable stops until '+at(Date.parse(p.fable.resetAt),now)+' once it runs out, and Opus can take over.':
+    'Work on '+name+' then stops until '+at(sessionReset,now)+'. A large step may be cut off.'),{model:fable?'Fable':null}):
+   option('keep','Keep the pace',(workers>1?'Carry on with up to '+agents(workers)+' at once.':'Carry on as now.')+(estimate||(over?' You stay ahead of plan, so the week can run out early.':' The week stays close to plan.')),{model:fable?'Fable':null})),
+  slow:()=>own&&option('slow','Slow down','One agent at a time, in smaller steps. The work takes longer and more is left for the rest of the week.',{workers:Math.min(1,workers||1)}),
+  essential:()=>own&&!fableGone&&(fableLow?option('essential','Use Fable only for the hardest parts','Small steps on Fable, the rest on Opus. What is left of Fable lasts longer.',{model:'Fable',workers:1}):
+   option('essential','Do only the most important work','One agent on the part that matters most today. The rest waits.',{workers:1})),
+  lighter:()=>own&&(fable?option('lighter','Use Opus instead of Fable','Opus still uses the week, but not the Fable limit. The hardest steps may come out weaker.',{model:'Opus',needsApproval:true}):
+   option('lighter','Use '+lighter[name],'It usually uses less for each step. Hard work may come out weaker.',{model:'lighter',needsApproval:true})),
+  other:()=>{const alt=result.alternatives[0],left=result.providers.find(x=>x.name===alt);return alt&&option('other','Use '+alt+' for this work',
+   alt+' is in your allowed list and has '+percent(left.weekLeft)+' of its week left. It starts only with your yes.',{provider:alt,model:null,needsApproval:true})},
+  wait:()=>{
+   const until=fableGone&&own?Date.parse(p.fable.resetAt):p.state==='spent'||p.state==='unscheduled'?Math.min(Date.parse(p.dayEnds),reset):
+    p.recheckAt?Date.parse(p.recheckAt):low.includes('low-five-hour')?sessionReset:low.includes('low-fable')?Date.parse(p.fable.resetAt):reset;
+   return option('wait','Wait until '+clock(until),'New work starts in '+span(until-now)+', '+(p.state==='spent'||p.state==='unscheduled'?'with the next day’s budget.':'when the limit resets.')+' Finished work is kept.',{workers:0,startAt:iso(until),provider:null,model:null});
+  },
+  prepare:()=>option('prepare','Do the parts that need no '+(fableGone&&own?'Fable':name),'Reviews by you, builds, tests and decisions can go on. New '+(fableGone&&own?'Fable':name)+' work waits for the reset.',{workers:0,provider:null,model:null}),
+  save:()=>own&&option('save','Take it easy','One agent at a time. This frees nothing for next week: whatever is unused at the reset is lost.',{workers:1})
+ };
+ const switching=result.alternatives.length?'other':'lighter';
+ let order,suggested,reason;
+ const ahead=over?'usage is '+points(p.aheadBy)+' points ahead of plan':null,away='the reset is '+span(f.left)+' away';
+ if(p.state==='limited'||p.state==='reserved'){
+  order=fableGone&&own?['more','lighter','wait','prepare']:['other','wait','prepare'];
+  suggested=fableGone&&own?'lighter':'other';
+  reason=fableGone&&own?'Fable is used up and Opus still has room':name+(p.state==='reserved'?' has reached your reserve':' is used up')+' and '+result.alternatives[0]+' is within plan';
+ }else if(p.state==='spent'||p.state==='unscheduled'){
+  order=['more','essential',switching,'wait'];suggested='essential';
+  reason=(p.state==='spent'?'today’s budget is used up':'no budget is planned for these hours')+' and '+away;
+ }else if(low.length&&p.state==='fast'&&!over&&!p.reasons.includes('low-today')){
+  order=['more',fable&&fableLow?'essential':'keep',fable&&fableLow?'lighter':'essential',fable&&fableLow?'wait':switching,'wait'];
+  if(sessionLow&&sessionReset-now<=hour){suggested=room?'more':'wait';reason='the five-hour limit resets in '+span(sessionReset-now)}
+  else{suggested='essential';reason=fable&&fableLow?'Fable has '+percent(p.fable.left)+' left and Opus can do the rest':'the five-hour limit has '+percent(session.left)+' left until '+clock(sessionReset)}
+ }else if(p.state==='fast'){
+  order=['more','keep','slow',switching,'essential'];suggested='slow';
+  reason=(ahead??(low.length?'a limit is low':'little of today’s budget is left'))+' and '+away;
+  if(fableLow){order=['more','essential','slow','lighter'];suggested='essential'}
+  else if(f.near&&f.spare>=0&&!low.length){suggested='keep';reason='the week should last until the reset in '+span(f.left)+' (estimate)'}
+ }else if(behind||f.unused!==null){
+  order=['more','keep','save'];suggested='more';
+  reason='usage is '+points(p.aheadBy)+' points behind plan';
+ }else return null;
+ const options=[];
+ for(const id of new Set(order)){const o=make[id]?.();if(o)options.push(o)}
+ options.splice(4);
+ if(options.length<3)return null;
+ const find=id=>options.find(o=>o.id===id);
+ if(f.unused!==null&&find('more')&&!fableGone){suggested='more';reason='about '+Math.round(f.unused)+'% of the week would be left unused at the reset in '+span(f.left)+' at this week’s average pace (estimate)'}
+ const best=find(suggested)??options[0];
+ best.suggested=true;
+ return {options,suggestion:{option:best.id,text:best.label+'.',reason}};
+}
+const unattended={proceed:'Go ahead with the next batch.',slow:'Run one agent at a time and check again after this step.',solo:'Work alone, without new agents.',
+ pause:'Keep progress and start no heavy new work.',switch:'Move this work to the provider named here, if the task and the user allow it.',verify:'Keep new work small until there is a current reading.',
+ ask:'Wait for the reset.'};
+// Adds the facts, the suggestion and the options to an answer from decide.
+function explain(result,report,options,now,whose='your'){
+ const prefs=preferences(report?.preferences,result.providers.map(p=>p.name)),fable=options.model==='fable';
+ const p=result.providers.find(x=>x.name===(result.action==='switch'?result.requested??report.accounts[0].name:result.provider));
+ const asked=within(options.workers,0,64,1),cap=result.providers.length&&asked>prefs.maxWorkers?{requested:asked,maximum:prefs.maxWorkers}:null;
+ const limits=p?limitsOf(p,fable,prefs.reserve,now):[];
+ const choices=p?optionsFor(result,p,report.accounts.find(a=>a.name===p.name),prefs,Math.min(asked,prefs.maxWorkers),fable,now):null;
+ const row=p&&report.accounts.find(a=>a.name===p.name),unused=p&&!p.old&&p.weekLeft!==null?forecast(p,row,prefs.reserve,now).unused:null;
+ const why=p?.reasons[0]==='ahead-of-plan'?'usage is '+points(p.aheadBy)+' points ahead of plan':reasons[result.reason]??'usage is within plan';
+ return {...result,limits,hardFacts:hardFactsOf(result,p,limits,prefs,cap,whose,now),workerCap:cap,unusedAtReset:unused===null?null:Math.round(unused),
+  suggestion:choices?.suggestion??{option:null,text:unattended[result.action],reason:why},options:choices?.options??[],note};
+}
+const lowOnly=p=>p?.state==='fast'&&p.reasons.every(r=>r==='low-five-hour'||r==='low-fable');
+function plan(report,options={},now=Date.now()){
+ let result=decide(report,options,now);
+ const p=result.providers.find(x=>x.name===result.provider);
+ // A low Fable or five-hour limit is a note. Only handoff still treats it as a stop.
+ if(lowOnly(p)&&result.action!=='switch'){
+  const left=[p.reasons.includes('low-fable')&&['Fable limit',p.fable,'If it runs out, use Opus.'],
+   p.reasons.includes('low-five-hour')&&['five-hour limit',p.session,'If it runs out, work on '+p.name+' stops until the reset.']].filter(Boolean);
+  const message=p.name+' — '+left.map(([name,w,then])=>name+' '+percent(w.left)+' left, resets '+at(Date.parse(w.resetAt),now)+'. Fine for small work. '+then).join(' ');
+  result=result.action==='proceed'?{...result,message}:{...result,action:'slow',workers:Math.min(1,within(options.workers,0,64,1)),message};
+ }
+ const answer=explain(result,report,options,now);
+ if(answer.action==='ask'){
+  const first=answer.message.slice(0,answer.message.indexOf(' Ask whether to'));
+  answer.message=first+(answer.options.length?' Offer the user the options and let them decide. Keep agreed work going meanwhile. Suggested: '+answer.suggestion.text+' Reason: '+answer.suggestion.reason+'.':
+   ' There is nothing to choose: new work waits for the reset.');
+ }else if(answer.options.length&&answer.action==='proceed'&&!lowOnly(p))
+  answer.message+=' There is room for more: offer the user the options. Suggested: '+answer.suggestion.text+' Reason: '+answer.suggestion.reason+'.';
+ return answer;
+}
+// The options as numbered lines, for text output and the prompt hook.
+const optionLines=options=>options.map((o,i)=>(i+1)+'. '+o.label+(o.suggested?' (suggested)':'')+' — '+o.means);
+module.exports={plan,handoff,optionLines,clock,span,handoffOptions,handoffSettings,preferences,names,ageLimit,reasons};

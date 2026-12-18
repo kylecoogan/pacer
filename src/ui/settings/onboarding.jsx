@@ -16,7 +16,7 @@ const questions={
  week:['Custom pace','Which days need more room?','Give busy days a larger share. Pacer adjusts the amounts to what’s left before each reset.'],
  peek:['Hold to peek','Want a quick look at your usage?','Hold a shortcut to see Pacer in fullscreen. Release it to return to your work.'],
  toggle:['Press to toggle','Want Pacer to stay open?','Pick a shortcut to open the full dashboard. Press it again to return to your work.'],
- agents:['Local agents','Which agents can check your pace?','Let selected agents check before large tasks. In a conversation, you choose whether to slow down.'],
+ agents:['Local agents','Which agents can check your pace?','Let selected agents check before large tasks. In a conversation, they show you options and you choose.'],
  alerts:['Local agents','How should agents get advice?','Pacer can add a short instruction to each selected profile and send warnings when supported.'],
  review:['Review','Ready to open Pacer?','Select any answer to change it. You can also edit everything later in Settings.']
 };

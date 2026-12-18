@@ -29,7 +29,7 @@ test('existing Claude Code hooks still reach the packaged CLI through their orig
   };
   const hook = call('hook', '--host', 'claude').hookSpecificOutput;
   assert.equal(hook.hookEventName, 'UserPromptSubmit');
-  assert.match(hook.additionalContext, /40% week left.*10 points above plan.*Ask whether to slow down/);
+  assert.match(hook.additionalContext, /40% week left.*10 points above plan[\s\S]*1\. Do more now[\s\S]*Slow down/);
   const plan = call('plan', '--mode', 'autonomous', '--provider', 'Claude', '--workers', '4', '--json');
   assert.deepEqual([plan.action, plan.workers], ['slow', 1]);
 });

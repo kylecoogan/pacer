@@ -34,7 +34,9 @@ function report(dashboard,settings,now=Date.now()){
   return {name:a.name,state:raw.collection?.code==='sign-in'?'signin':a.status,observedAt:a.observed,weekLeft:a.week,resetAt:a.expires,
    todayLeft:a.today,budget:a.allocated,dayEnds:a.periodEnd,estimated:a.estimated,
    delta:a.current?pace(weekly,a.observed):null,
-   session:limit(a.session),fable:limit(a.fable),last:lastGood(raw),attempt:attempt(raw.collection),
+   session:limit(a.session),fable:limit(a.fable),last:lastGood(raw),
+   // A refill restarts the week's count, so an average pace starts there.
+   ...(weekly.refill?{refill:{at:weekly.refill.at,left:100-weekly.refill.used}}:{}),attempt:attempt(raw.collection),
    banked:a.current&&a.bank.status==='available'?{remaining:a.bank.remaining,
     observedAt:Date.parse(a.bank.observedAt),expiresAt:expiring.length?Math.min(...expiring):null}:null};
  });
