@@ -139,6 +139,7 @@ function startAgentMail({ adminToken }) {
 //   'apply-502'       forward it, then answer 502 (a gateway error after the change was made)
 //   'drop'            forward it, then close the connection instead of answering (a lost reply)
 //   'html'            forward it, then answer 200 with an HTML page instead of the service's reply
+//   { redirect: url } answer 307 to the same path at `url` without forwarding it
 // `replies` holds the text of every reply the service gave.
 async function startFaultProxy(target, fault) {
   const replies = [];
@@ -146,6 +147,10 @@ async function startFaultProxy(target, fault) {
     const kind = fault(req.method, new URL(req.url, 'http://127.0.0.1').pathname);
     if (kind === true || kind === 'refuse') {
       return json(res, 403, { error: 'forbidden', message: 'Refused by the test proxy.' });
+    }
+    if (kind && kind.redirect) {
+      res.writeHead(307, { location: kind.redirect + req.url });
+      return res.end();
     }
     let body = '';
     for await (const chunk of req) body += chunk;

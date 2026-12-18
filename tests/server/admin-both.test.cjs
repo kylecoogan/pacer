@@ -4,6 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { spawnServer } = require('../../server/local.cjs');
 const { startAgentMail, startFaultProxy } = require('../fixtures/admin-services.cjs');
@@ -485,6 +486,56 @@ test('a server error on the rollback of add says the member may still be there',
   } finally {
     await Promise.all([mailProxy.stop(), pacerProxy.stop()]);
   }
+});
+
+test('an address that would send an admin token in the clear is refused before anything is sent', async () => {
+  const requests = [];
+  const watch = await startFaultProxy(pacer.url, method => { requests.push(method); return false; });
+  try {
+    for (const [key, env] of [
+      ['PACER_SYNC_URL', { PACER_SYNC_URL: 'http://pacer.invalid', AGENT_MAIL_URL: watch.url }],
+      ['AGENT_MAIL_URL', { PACER_SYNC_URL: watch.url, AGENT_MAIL_URL: 'http://mail.invalid' }],
+      ['AGENT_MAIL_URL', { PACER_SYNC_URL: watch.url, AGENT_MAIL_URL: 'http://127.0.0.1.mail.invalid' }],
+      ['AGENT_MAIL_URL', { PACER_SYNC_URL: watch.url, AGENT_MAIL_URL: 'https://made-up:secret@mail.invalid' }],
+      ['PACER_SYNC_URL', { PACER_SYNC_URL: 'not a url', AGENT_MAIL_URL: watch.url }],
+    ]) {
+      // No admin token is set, so a complaint about the token would mean the address was checked second.
+      const result = await admin(['add', fresh()], { env: { ...env, PACER_ADMIN_TOKEN: '', AGENT_MAIL_ADMIN_TOKEN: '' } });
+      assert.equal(result.code, 2, JSON.stringify(env) + result.err);
+      assert.match(result.err, new RegExp('^' + key + ': '));
+      assert.doesNotMatch(result.err, /secret/);
+    }
+    const result = await admin(['add', fresh()], { pacerUrl: watch.url, mailUrl: 'http://mail.invalid' });
+    assert.equal(result.code, 2, result.err);
+  } finally {
+    await watch.stop();
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('a redirect is not followed, for a read or a change', async () => {
+  const reached = [];
+  const elsewhere = http.createServer((req, res) => { reached.push(req.method + ' ' + req.url); res.end('{"members":[]}'); });
+  await new Promise(resolve => elsewhere.listen(0, '127.0.0.1', resolve));
+  const redirect = 'http://127.0.0.1:' + elsewhere.address().port;
+  const name = fresh();
+  await addBoth(name);
+  const readProxy = await startFaultProxy(pacer.url, () => ({ redirect }));
+  const changeProxy = await startFaultProxy(mail.url, method => method === 'POST' && { redirect });
+  let read, change;
+  try {
+    read = await admin(['rotate', name], { pacerUrl: readProxy.url });
+    change = await admin(['rotate', name], { mailUrl: changeProxy.url });
+  } finally {
+    await Promise.all([readProxy.stop(), changeProxy.stop()]);
+    elsewhere.closeAllConnections();
+    await new Promise(resolve => elsewhere.close(resolve));
+  }
+  assert.deepEqual(reached, []);
+  assert.equal(read.code, 1, read.err);
+  assert.match(read.err, /Pacer answered with a redirect \(HTTP 307\).*PACER_SYNC_URL/);
+  assert.equal(change.code, 3, change.err);
+  assert.match(change.err, /agent-mail answered with a redirect \(HTTP 307\).*may have made the change/);
 });
 
 // Last, so it sees what every command above printed.

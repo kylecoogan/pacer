@@ -4,6 +4,8 @@
 // Usage and exit codes: server/README.md, "Manage members in both services", or `node server/admin.cjs --help`.
 // Admin tokens come only from the environment or a hidden prompt, and are never printed.
 
+const { checkServer } = require('../src/team/sync-client.cjs');
+
 const USAGE = `Usage: node server/admin.cjs <command> <name>
 
 Commands:
@@ -16,7 +18,8 @@ Commands:
   remove <name>  Remove the member from both services
 
 Settings (environment):
-  PACER_SYNC_URL, AGENT_MAIL_URL                  The two services
+  PACER_SYNC_URL, AGENT_MAIL_URL                  The two services. Each must use https, unless it
+                                                  runs on this computer
   PACER_ADMIN_TOKEN, AGENT_MAIL_ADMIN_TOKEN       Admin tokens; asked for if unset and this is a terminal
 
 Exit codes: 0 done; 1 refused, nothing changed; 2 bad command or settings;
@@ -59,8 +62,9 @@ function service(label, urlKey, base, token) {
     const changes = method !== 'GET';
     let response, data;
     try {
-      response = await fetch(base.replace(/\/+$/, '') + route, {
+      response = await fetch(base + route, {
         method,
+        redirect: 'manual', // Following one could take the admin token, or the change, somewhere else.
         headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20000),
@@ -70,6 +74,11 @@ function service(label, urlKey, base, token) {
       const why = error.cause?.code || error.name;
       if (changes) throw new Unsure(`No reply from ${label} at ${base} (${why}), so it may have made the change.`);
       throw new Stop(EXIT.refused, `Could not reach ${label} at ${base} (${why}).`);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const what = `${label} answered with a redirect (HTTP ${response.status}), which this command does not follow; check ${urlKey}`;
+      if (changes) throw new Unsure(what + ', and note it may have made the change.');
+      throw new Stop(EXIT.refused, what + '.');
     }
     if (changes && response.status >= 500) {
       throw new Unsure(`${label} answered ${reason(response.status, data)}, so it may have made the change.`);
@@ -321,6 +330,15 @@ function prompt(question) {
 async function settings(env) {
   const missing = ['PACER_SYNC_URL', 'AGENT_MAIL_URL'].filter(key => !env[key]);
   if (missing.length) throw new Stop(EXIT.usage, `Set ${missing.join(' and ')} to the service address.`);
+  // The rule Pacer itself uses, so an admin token never crosses the network in the clear.
+  const address = key => {
+    try {
+      return checkServer(env[key]);
+    } catch (error) {
+      throw new Stop(EXIT.usage, `${key}: ${error.message} Only a server on this computer may use http. Nothing was sent.`);
+    }
+  };
+  const pacerUrl = address('PACER_SYNC_URL'), mailUrl = address('AGENT_MAIL_URL');
   const token = async key => {
     if (env[key]) return env[key];
     if (!process.stdin.isTTY) throw new Stop(EXIT.usage, `Set ${key}, or run this in a terminal to type it at a prompt.`);
@@ -329,7 +347,7 @@ async function settings(env) {
     return typed;
   };
   return {
-    pacerUrl: env.PACER_SYNC_URL, mailUrl: env.AGENT_MAIL_URL,
+    pacerUrl, mailUrl,
     pacerToken: await token('PACER_ADMIN_TOKEN'), mailToken: await token('AGENT_MAIL_ADMIN_TOKEN'),
   };
 }
