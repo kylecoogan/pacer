@@ -8,6 +8,7 @@ The sync server lets a small team share Pacer snapshots. Each member's Pacer sen
 | `local.cjs` | A local runner on `127.0.0.1` with data in memory, for tests and trials |
 | `worker.js`, `wrangler.json` | The Worker entry and its deploy settings |
 | `admin.cjs` | The admin command that adds, rotates, revokes and removes a member in this server and in agent-mail together |
+| `deploy-wizard.sh`, `deploy-wizard-calls.cjs` | The guided deploy to Cloudflare, and the HTTP calls it makes |
 
 ## API
 
@@ -108,4 +109,31 @@ Last run against agent-mail itself: 2026-12-18, agent-mail `team-mode` at commit
 
 ## Deploy
 
-Deployment to Cloudflare is not set up or tested yet. `wrangler.json` names the Worker, its Durable Object and a SQLite-backed migration, which the free plan requires. Set the admin token with `wrangler secret put PACER_ADMIN_TOKEN`, never in `wrangler.json`. Keep local secrets in `.dev.vars`, which Git ignores.
+You need Node.js 24 and a free Cloudflare account with a `workers.dev` subdomain. No paid plan, Zero Trust or domain is needed. On Windows, use Git Bash:
+
+```sh
+bash server/deploy-wizard.sh
+```
+
+The wizard goes through six stages and stops with a reason if one fails:
+
+1. Checks Node.js and downloads a pinned Wrangler with `npx`. Wrangler is not added to Pacer's dependencies.
+2. Signs you in to Cloudflare, if you are not signed in already.
+3. Deploys `wrangler.json`: the Worker `pacer-sync`, its Durable Object and a SQLite-backed migration, which the free plan requires.
+4. Makes a random admin token and sets it as the Worker secret `PACER_ADMIN_TOKEN`.
+5. Calls `GET /v1/health`, and checks that the server accepts the admin token.
+6. Adds you as a member, shows your Pacer token once, and says what to enter on Pacer's **Team** settings page. If agent-mail is set up on this computer and has no such member, you are added there too. If it has one already, its mail and token stay as they are.
+
+The server address and the admin token are saved in `~/.config/pacer/admin.env`. The token is never shown. Do not put it in `wrangler.json` or anywhere else in the repo.
+
+It is safe to run the wizard again, after a failure or to deploy a new version. It keeps the admin token and the members, and asks before it replaces a member's Pacer token. To replace the admin token, delete the `PACER_ADMIN_TOKEN` line from `~/.config/pacer/admin.env` and run the wizard again.
+
+`admin.cjs` reads its settings only from the environment. Load both services' files for one command, in parentheses so that the tokens do not stay in your shell:
+
+```sh
+(set -a; . ~/.config/pacer/admin.env; . ~/.config/agent-mail/admin.env; node server/admin.cjs add <name>)
+```
+
+The wizard's tests use stand-ins for Wrangler and Cloudflare. A real deploy has not been tested yet.
+
+Keep local secrets in `.dev.vars`, which Git ignores.

@@ -1,4 +1,6 @@
 * text=auto eol=lf
+# Bash cannot run this with CRLF line endings.
+server/deploy-wizard.sh text eol=lf
 *.png binary
 *.ico binary
 *.icns binary
