@@ -1,0 +1,277 @@
+'use strict';
+// The admin command (server/admin.cjs) changes a member in Pacer's sync server and agent-mail together.
+// Both services run on this computer; see tests/fixtures/admin-services.cjs for how agent-mail runs.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { spawnServer } = require('../../server/local.cjs');
+const { startAgentMail, startFaultProxy } = require('../fixtures/admin-services.cjs');
+
+const ADMIN = path.join(__dirname, '..', '..', 'server', 'admin.cjs');
+const PACER_ADMIN = 'made-up-pacer-admin-token-7f3a';
+const MAIL_ADMIN = 'made-up-mail-admin-token-91c2';
+let pacer, mail, seq = 0;
+const outputs = [];
+const fresh = () => 'm' + process.pid.toString(36) + '-' + (++seq);
+
+test.before(async () => {
+  [pacer, mail] = await Promise.all([spawnServer({ adminToken: PACER_ADMIN }), startAgentMail({ adminToken: MAIL_ADMIN })]);
+});
+test.after(async () => {
+  await Promise.all([pacer && pacer.stop(), mail && mail.stop()]);
+});
+
+// Run the command as an admin would, with the admin tokens only in its environment.
+function admin(args, { pacerUrl = pacer.url, mailUrl = mail.url, env = {} } = {}) {
+  return new Promise(resolve => {
+    const child = spawn(process.execPath, [ADMIN, ...args], {
+      env: {
+        PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+        PACER_SYNC_URL: pacerUrl, PACER_ADMIN_TOKEN: PACER_ADMIN,
+        AGENT_MAIL_URL: mailUrl, AGENT_MAIL_ADMIN_TOKEN: MAIL_ADMIN,
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
+    let out = '', err = '';
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.stderr.on('data', chunk => { err += chunk; });
+    child.on('exit', code => {
+      outputs.push(out + err);
+      resolve({ code, out, err });
+    });
+  });
+}
+
+async function call(base, method, route, token, body) {
+  const response = await fetch(base + route, {
+    method,
+    headers: { authorization: 'Bearer ' + token, accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: response.status, data: await response.json().catch(() => null) };
+}
+
+const pacerMembers = async () => (await call(pacer.url, 'GET', '/v1/members', PACER_ADMIN)).data.members.map(m => m.name);
+const mailMembers = async () => (await call(mail.url, 'GET', '/v1/admin/members', MAIL_ADMIN)).data.members.map(m => m.name);
+const pacerTokenWorks = async token => (await call(pacer.url, 'GET', '/v1/snapshots', token)).status === 200;
+const mailTokenWorks = async token => (await call(mail.url, 'GET', '/v1/inbox', token)).status === 200;
+const tokenAfter = (text, label) => (new RegExp('^' + label + ' token: (\\S+)$', 'm').exec(text) || [])[1];
+
+async function addBoth(name) {
+  const added = await admin(['add', name]);
+  assert.equal(added.code, 0, added.out + added.err);
+  return { pacer: tokenAfter(added.out, 'Pacer'), mail: tokenAfter(added.out, 'agent-mail') };
+}
+
+test('add registers the name in both services and prints each member token once', async () => {
+  const name = fresh();
+  const result = await admin(['add', name]);
+  assert.equal(result.code, 0, result.out + result.err);
+  const tokens = { pacer: tokenAfter(result.out, 'Pacer'), mail: tokenAfter(result.out, 'agent-mail') };
+  assert.ok(tokens.pacer && tokens.mail, result.out);
+  assert.equal(result.out.split(tokens.pacer).length, 2, 'the Pacer token is printed once');
+  assert.equal(result.out.split(tokens.mail).length, 2, 'the agent-mail token is printed once');
+  assert.ok((await pacerMembers()).includes(name));
+  assert.ok((await mailMembers()).includes(name));
+  assert.ok(await pacerTokenWorks(tokens.pacer));
+  assert.ok(await mailTokenWorks(tokens.mail));
+});
+
+test('a name outside the shared rule is refused before either service is called', async () => {
+  const nowhere = 'http://127.0.0.1:9';
+  for (const bad of ['has.dot', 'Upper', 'x'.repeat(33), '-lead', 'team', 'agent-mail', 'a b']) {
+    const result = await admin(['add', bad], { pacerUrl: nowhere, mailUrl: nowhere });
+    assert.equal(result.code, 2, bad + ': ' + result.err);
+    assert.match(result.err, /Bad member name/, bad);
+  }
+  const missing = await admin(['add'], { pacerUrl: nowhere, mailUrl: nowhere });
+  assert.equal(missing.code, 2, missing.err);
+  assert.ok(!(await pacerMembers()).includes('has.dot'));
+});
+
+test('add changes neither service when agent-mail already has the name', async () => {
+  const name = fresh();
+  assert.equal((await call(mail.url, 'POST', '/v1/admin/members', MAIL_ADMIN, { name })).status, 201);
+  const result = await admin(['add', name]);
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.err, /already a member of agent-mail/);
+  assert.ok(!(await pacerMembers()).includes(name), 'Pacer was not changed');
+});
+
+test('add changes neither service when agent-mail is stopped', async () => {
+  const name = fresh();
+  const changes = [];
+  const watch = await startFaultProxy(pacer.url, method => { if (method !== 'GET') changes.push(method); return false; });
+  try {
+    const result = await admin(['add', name], { mailUrl: 'http://127.0.0.1:9', pacerUrl: watch.url });
+    assert.equal(result.code, 1, result.err);
+    assert.match(result.err, /Could not reach agent-mail/);
+  } finally {
+    await watch.stop();
+  }
+  assert.deepEqual(changes, [], 'both services are checked before Pacer is changed');
+  assert.ok(!(await pacerMembers()).includes(name), 'Pacer was not changed');
+});
+
+test('add takes the member out of Pacer again when agent-mail refuses the add', async () => {
+  const name = fresh();
+  const proxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route === '/v1/admin/members');
+  try {
+    const result = await admin(['add', name], { mailUrl: proxy.url });
+    assert.equal(result.code, 1, result.err);
+    assert.match(result.err, /agent-mail refused.*removed from Pacer again\. Nothing changed/s);
+    assert.doesNotMatch(result.out, /token:/, 'no member token is handed out');
+  } finally {
+    await proxy.stop();
+  }
+  assert.ok(!(await pacerMembers()).includes(name), 'rolled back in Pacer');
+  assert.ok(!(await mailMembers()).includes(name));
+});
+
+test('rotate replaces the member token in both services', async () => {
+  const name = fresh();
+  const old = await addBoth(name);
+  const result = await admin(['rotate', name]);
+  assert.equal(result.code, 0, result.err);
+  const fresh2 = { pacer: tokenAfter(result.out, 'Pacer'), mail: tokenAfter(result.out, 'agent-mail') };
+  assert.ok(fresh2.pacer && fresh2.mail, result.out);
+  assert.ok(await pacerTokenWorks(fresh2.pacer));
+  assert.ok(await mailTokenWorks(fresh2.mail));
+  assert.ok(!(await pacerTokenWorks(old.pacer)), 'old Pacer token refused');
+  assert.ok(!(await mailTokenWorks(old.mail)), 'old agent-mail token refused');
+});
+
+test('rotate changes nothing when the member is missing from one service', async () => {
+  const name = fresh();
+  const added = await call(pacer.url, 'POST', '/v1/members', PACER_ADMIN, { name });
+  const result = await admin(['rotate', name]);
+  assert.equal(result.code, 1, result.err);
+  assert.match(result.err, /not a member of agent-mail/);
+  assert.ok(await pacerTokenWorks(added.data.token), 'the Pacer token was not replaced');
+});
+
+test('rotate prints the new Pacer token and says which token works when agent-mail fails part way', async () => {
+  const name = fresh();
+  const old = await addBoth(name);
+  const proxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route.endsWith('/rotate'));
+  let result;
+  try {
+    result = await admin(['rotate', name], { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(result.code, 3, result.err);
+  const newPacer = tokenAfter(result.out, 'Pacer');
+  assert.ok(newPacer, 'the new Pacer token is not lost');
+  assert.equal(tokenAfter(result.out, 'agent-mail'), undefined);
+  assert.match(result.err, /old agent-mail token still works/);
+  assert.match(result.err, new RegExp('node server/admin\\.cjs rotate ' + name));
+  assert.ok(await pacerTokenWorks(newPacer));
+  assert.ok(!(await pacerTokenWorks(old.pacer)));
+  assert.ok(await mailTokenWorks(old.mail), 'agent-mail still has the old token, as the message says');
+
+  const again = await admin(['rotate', name]);
+  assert.equal(again.code, 0, again.err);
+  assert.ok(await mailTokenWorks(tokenAfter(again.out, 'agent-mail')));
+  assert.ok(!(await mailTokenWorks(old.mail)));
+});
+
+test('revoke stops both member tokens; Pacer keeps the member, agent-mail removes it', async () => {
+  const name = fresh();
+  const tokens = await addBoth(name);
+  const result = await admin(['revoke', name]);
+  assert.equal(result.code, 0, result.err);
+  assert.ok(!(await pacerTokenWorks(tokens.pacer)));
+  assert.ok(!(await mailTokenWorks(tokens.mail)));
+  assert.ok((await pacerMembers()).includes(name), 'Pacer keeps the member and their last snapshot');
+  assert.ok(!(await mailMembers()).includes(name), 'agent-mail has no revoke without removing');
+  assert.match(result.out, new RegExp('remove ' + name + ', then add ' + name));
+});
+
+test('revoke run again finishes the job when agent-mail failed part way', async () => {
+  const name = fresh();
+  const tokens = await addBoth(name);
+  const proxy = await startFaultProxy(mail.url, method => method === 'DELETE');
+  let result;
+  try {
+    result = await admin(['revoke', name], { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(result.code, 3, result.err);
+  assert.match(result.err, /Pacer token no longer works.*agent-mail token still works/s);
+  assert.ok(!(await pacerTokenWorks(tokens.pacer)));
+  assert.ok(await mailTokenWorks(tokens.mail), 'as the message says');
+  const again = await admin(['revoke', name]);
+  assert.equal(again.code, 0, again.err);
+  assert.ok(!(await mailTokenWorks(tokens.mail)));
+});
+
+test('revoke and remove refuse a name neither service knows', async () => {
+  for (const command of ['revoke', 'remove']) {
+    const result = await admin([command, fresh()]);
+    assert.equal(result.code, 1, command + ': ' + result.err);
+    assert.match(result.err, /not a member of Pacer or agent-mail/);
+  }
+});
+
+test('remove takes the member out of both services, and run again finishes a partial remove', async () => {
+  const name = fresh();
+  const tokens = await addBoth(name);
+  const proxy = await startFaultProxy(mail.url, method => method === 'DELETE');
+  let partial;
+  try {
+    partial = await admin(['remove', name], { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+  assert.equal(partial.code, 3, partial.err);
+  assert.match(partial.err, new RegExp('still a member of agent-mail.*remove ' + name, 's'));
+  assert.ok(await mailTokenWorks(tokens.mail));
+  const result = await admin(['remove', name]);
+  assert.equal(result.code, 0, result.err);
+  assert.ok(!(await pacerMembers()).includes(name));
+  assert.ok(!(await mailMembers()).includes(name));
+  assert.ok(!(await pacerTokenWorks(tokens.pacer)));
+  assert.ok(!(await mailTokenWorks(tokens.mail)));
+});
+
+test('admin tokens come only from the environment, never from the command line', async () => {
+  const name = fresh();
+  for (const option of ['--admin-token=made-up-x', '--pacer-admin-token', '--token']) {
+    const result = await admin(['add', name, option]);
+    assert.equal(result.code, 2, option + ': ' + result.err);
+    assert.match(result.err, /never from the command line/);
+  }
+  const unset = await admin(['add', name], { env: { PACER_ADMIN_TOKEN: '' } });
+  assert.equal(unset.code, 2, unset.err);
+  assert.match(unset.err, /Set PACER_ADMIN_TOKEN/);
+  const wrong = await admin(['add', name], { env: { AGENT_MAIL_ADMIN_TOKEN: 'made-up-wrong-admin-token' } });
+  assert.equal(wrong.code, 1, wrong.err);
+  assert.match(wrong.err, /agent-mail refused: HTTP 401/);
+  assert.ok(!(await pacerMembers()).includes(name), 'nothing changed');
+});
+
+test('add says the services differ when the rollback in Pacer fails too', async () => {
+  const name = fresh();
+  const mailProxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route === '/v1/admin/members');
+  const pacerProxy = await startFaultProxy(pacer.url, method => method === 'DELETE');
+  try {
+    const result = await admin(['add', name], { mailUrl: mailProxy.url, pacerUrl: pacerProxy.url });
+    assert.equal(result.code, 3, result.err);
+    assert.match(result.err, new RegExp(name + ' is now in Pacer only\\. Run: node server/admin\\.cjs remove ' + name));
+  } finally {
+    await Promise.all([mailProxy.stop(), pacerProxy.stop()]);
+  }
+});
+
+// Last, so it sees what every command above printed.
+test('no command printed an admin token', () => {
+  assert.ok(outputs.length > 20, 'the commands above ran');
+  for (const output of outputs) {
+    assert.ok(!output.includes(PACER_ADMIN) && !output.includes(MAIL_ADMIN), output);
+    assert.ok(!output.includes('made-up-wrong-admin-token'), output);
+  }
+});
