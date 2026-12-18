@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
-const folders = new Set(['assets', 'collectors', 'docs', 'platform', 'src', 'tests', 'tools']);
+const folders = new Set(['assets', 'collectors', 'docs', 'platform', 'server', 'src', 'tests', 'tools']);
 const allowedFiles = new Set(['.gitattributes', '.gitignore', '.nvmrc', '.github/workflows/windows.yml', 'README.md',
   'CONTRIBUTING.md', 'SECURITY.md', 'LICENSE', 'LICENSE.md', 'package.json', 'package-lock.json']);
 const privatePath = /(?:^|\/)(?:(?:preview-data|node_modules|release|build|artifacts|\.pacer)(?:\/|$)|\.env(?:\.|$)|setup\.json|placement\.json|source-launchers\.json|[^/]*\.local(?:\.|$)|[^/]*\.private\.|[^/]*\.log$)/i;
