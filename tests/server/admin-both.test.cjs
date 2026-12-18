@@ -426,6 +426,67 @@ test('add says the services differ when the rollback in Pacer fails too', async 
   }
 });
 
+// The change each command makes in each service.
+const CHANGES = {
+  add: { pacer: ['POST', /\/members$/], mail: ['POST', /\/members$/] },
+  rotate: { pacer: ['POST', /\/token$/], mail: ['POST', /\/rotate$/] },
+  revoke: { pacer: ['DELETE', /\/token$/], mail: ['POST', /\/rotate$/] },
+  remove: { pacer: ['DELETE', /\/members\/[^/]+$/], mail: ['DELETE', /\/members\/[^/]+$/] },
+};
+
+// Run the command with `kind` going wrong on the change it makes in `service` ('pacer' or 'mail').
+async function adminWithFault(command, name, service, kind) {
+  const [method, route] = CHANGES[command][service];
+  const proxy = await startFaultProxy((service === 'pacer' ? pacer : mail).url,
+    (m, path) => m === method && route.test(path) && kind);
+  try {
+    return await admin([command, name], service === 'pacer' ? { pacerUrl: proxy.url } : { mailUrl: proxy.url });
+  } finally {
+    await proxy.stop();
+  }
+}
+
+test('a server error after the change was made is treated as a change that may have been made', async () => {
+  for (const service of ['pacer', 'mail']) {
+    const added = fresh();
+    const add = await adminWithFault('add', added, service, 'apply-502');
+    assert.equal(add.code, 1, service + ' add: ' + add.err);
+    assert.match(add.err, /HTTP 502.*may have made the change.*again\. Nothing changed/s);
+    assert.ok(!(await pacerMembers()).includes(added), service + ': add undone in Pacer');
+    assert.ok(!(await mailMembers()).includes(added), service + ': add undone in agent-mail');
+
+    for (const command of ['rotate', 'revoke', 'remove']) {
+      const name = fresh(), at = service + ' ' + command + ': ';
+      const old = await addBoth(name);
+      const result = await adminWithFault(command, name, service, 'apply-502');
+      assert.equal(result.code, 3, at + result.err);
+      assert.match(result.err, /HTTP 502.*may have made the change/s, at);
+      assert.doesNotMatch(result.err, /Nothing changed|still works|is still a member/, at);
+      assert.match(result.err, new RegExp('node server/admin\\.cjs ' + command + ' ' + name), at);
+      assert.ok(!(await (service === 'pacer' ? pacerTokenWorks : mailTokenWorks)(old[service])), at + 'the change was made');
+      const again = await admin([command, name]);
+      const gone = command === 'remove' && service === 'mail'; // Nothing is left to remove.
+      assert.equal(again.code, gone ? 1 : 0, at + again.err);
+      assert.ok(!(await pacerTokenWorks(old.pacer)), at);
+      assert.ok(!(await mailTokenWorks(old.mail)), at);
+    }
+  }
+});
+
+test('a server error on the rollback of add says the member may still be there', async () => {
+  const name = fresh();
+  const mailProxy = await startFaultProxy(mail.url, (method, route) => method === 'POST' && route === '/v1/admin/members');
+  const pacerProxy = await startFaultProxy(pacer.url, method => method === 'DELETE' && 'apply-502');
+  try {
+    const result = await admin(['add', name], { mailUrl: mailProxy.url, pacerUrl: pacerProxy.url });
+    assert.equal(result.code, 3, result.err);
+    assert.match(result.err, /may still be a member of Pacer/);
+    assert.doesNotMatch(result.err, /Nothing changed/);
+  } finally {
+    await Promise.all([mailProxy.stop(), pacerProxy.stop()]);
+  }
+});
+
 // Last, so it sees what every command above printed.
 test('no command printed an admin token', () => {
   assert.ok(outputs.length > 20, 'the commands above ran');

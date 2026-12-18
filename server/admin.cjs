@@ -38,7 +38,7 @@ class Stop extends Error {
   }
 }
 
-// A change whose outcome is unknown: the request went out, but no usable reply came back.
+// A change whose outcome is unknown: the request went out, but no reply came back that settles it.
 class Unsure extends Stop {
   constructor(message) {
     super(EXIT.differ, message);
@@ -47,12 +47,13 @@ class Unsure extends Stop {
 
 const reason = (status, data) => {
   const text = data && (data.message || data.error);
-  return 'HTTP ' + status + (text ? ': ' + text : '');
+  return 'HTTP ' + status + (text ? ': ' + String(text).replace(/\.$/, '') : '');
 };
 
 // One service's admin API. A call returns the reply's JSON, or throws:
 //   Stop (exit 1)  the service could not be reached for a read, refused, or a read got no usable JSON;
-//   Unsure         a change got no reply or no usable JSON, so it may have been made.
+//   Unsure         a change got no reply, a server error or no usable JSON, so it may have been made. A server
+//                  error can come from a gateway, or from the service after it stored the change.
 function service(label, urlKey, base, token) {
   return async function call(method, route, { body, ok = [200], valid = data => data !== null && typeof data === 'object' } = {}) {
     const changes = method !== 'GET';
@@ -69,6 +70,9 @@ function service(label, urlKey, base, token) {
       const why = error.cause?.code || error.name;
       if (changes) throw new Unsure(`No reply from ${label} at ${base} (${why}), so it may have made the change.`);
       throw new Stop(EXIT.refused, `Could not reach ${label} at ${base} (${why}).`);
+    }
+    if (changes && response.status >= 500) {
+      throw new Unsure(`${label} answered ${reason(response.status, data)}, so it may have made the change.`);
     }
     const success = response.status >= 200 && response.status < 300;
     if (!ok.includes(response.status) && !success) throw new Stop(EXIT.refused, `${label} refused: ${reason(response.status, data)}.`);

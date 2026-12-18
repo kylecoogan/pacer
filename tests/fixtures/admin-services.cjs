@@ -133,10 +133,10 @@ function startAgentMail({ adminToken }) {
   return dir ? startRealAgentMail({ adminToken, dir }) : startFakeAgentMail({ adminToken });
 }
 
-// Forwards every request to `target`, except those `refuse(method, path)` picks, which get a 503.
-// Tests use it to make a service fail after the command's first checks have passed.
-// `fault(method, path)` picks what goes wrong with a request:
-//   true or 'refuse'  answer 503 without forwarding it
+// Forwards every request to `target`, with the fault that `fault(method, path)` picks for it, if any.
+// Tests use it to make a service fail after the command's first checks have passed. The faults:
+//   true or 'refuse'  answer 403 without forwarding it (a definite refusal)
+//   'apply-502'       forward it, then answer 502 (a gateway error after the change was made)
 //   'drop'            forward it, then close the connection instead of answering (a lost reply)
 //   'html'            forward it, then answer 200 with an HTML page instead of the service's reply
 // `replies` holds the text of every reply the service gave.
@@ -145,7 +145,7 @@ async function startFaultProxy(target, fault) {
   const server = http.createServer(async (req, res) => {
     const kind = fault(req.method, new URL(req.url, 'http://127.0.0.1').pathname);
     if (kind === true || kind === 'refuse') {
-      return json(res, 503, { error: 'unavailable', message: 'Refused by the test proxy.' });
+      return json(res, 403, { error: 'forbidden', message: 'Refused by the test proxy.' });
     }
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -156,6 +156,7 @@ async function startFaultProxy(target, fault) {
     const bytes = Buffer.from(await answer.arrayBuffer());
     replies.push(bytes.toString('utf8'));
     if (kind === 'drop') return res.destroy();
+    if (kind === 'apply-502') return json(res, 502, { error: 'bad_gateway', message: 'Bad gateway.' });
     if (kind === 'html') {
       res.writeHead(200, { 'content-type': 'text/html' });
       return res.end('<!doctype html><title>Not the service</title>');
