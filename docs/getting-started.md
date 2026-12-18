@@ -83,7 +83,7 @@ pacer agents status
 pacer agents disconnect
 ```
 
-If the command isn't on your PATH, use & "$HOME\.local\bin\pacer.cmd" in PowerShell or "$HOME/.local/bin/pacer" on Mac in place of pacer.
+If the command isn't on your PATH, use & "$HOME\.local\bin\pacer.cmd" in PowerShell or "$HOME/.local/bin/pacer" in Git Bash or on Mac in place of pacer. On Windows, Pacer installs both pacer.cmd and a plain pacer script for Git Bash. If another program already has a file named pacer there, Pacer leaves it alone and installs only pacer.cmd. In that case, use "$HOME/.local/bin/pacer.cmd" in Git Bash.
 
 Interactive advice lets you decide. During unattended work, preferences control how early to warn, what to keep in reserve, how many agents to suggest per batch and whether to consider another approved provider. Specify --locked to stay with one provider. Advice does not override permissions, run agents or guarantee a batch will fit. A report older than 15 minutes cannot authorize a new recommendation. Keep Pacer open for fresh readings.
 
