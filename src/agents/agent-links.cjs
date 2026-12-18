@@ -23,6 +23,8 @@ function instructions(platform){
 function linker({home=os.homedir(),platform=process.platform,node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),io=fs}={}){
  const win=platform==='win32';
  const root=path.join(home,'.pacer'),bin=path.join(home,'.local','bin',win?'pacer.cmd':'pacer');
+ // Windows also gets a plain pacer script beside pacer.cmd, because Git Bash's sh does not try .cmd names.
+ const shell=win?path.join(path.dirname(bin),'pacer'):null;
  const manifest=path.join(root,'links.local.json'),backupDir=path.join(root,'backups');
  // On Windows the command runs from a copy in .pacer/cli that keeps the app's src/ layout, so agents/ and
  // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
@@ -63,7 +65,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   io.mkdirSync(path.dirname(file),{recursive:true,mode:0o700});
   const tmp=file+'.'+randomUUID()+'.tmp';
   try{
-   io.writeFileSync(tmp,text,{flag:'wx',mode:file===bin?0o700:0o600});
+   io.writeFileSync(tmp,text,{flag:'wx',mode:file===bin||file===shell?0o700:0o600});
    if(read(file)!==expected)throw Error('The local file changed. Retry after closing the other editor.');
    io.renameSync(tmp,file);
   }finally{try{io.unlinkSync(tmp)}catch{}}
@@ -89,6 +91,22 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
     'if /i "%~1"=="agents" if /i "%~2"=="disconnect" (\r\n(goto) 2>nul & '+call+'\r\n)\r\n'+call+'\r\n';
   }
   return '#!/bin/sh\n# Pacer local CLI\nELECTRON_RUN_AS_NODE=1 exec '+quote(node)+' '+quote(cli)+' "$@"\n';
+ }
+ // The sh version of the Windows command. It runs Node directly, so cmd.exe never reparses the arguments, and
+ // picks Node as pacer.cmd does. Git Bash would rewrite arguments that look like POSIX paths, so that is off.
+ // cygpath reads the path as UTF-8 whatever the user's locale, which Pacer itself still receives unchanged.
+ function shellScript(){
+  const location=file=>{
+   const rel=path.relative(path.dirname(shell),file);
+   return path.isAbsolute(rel)?quote(rel.replaceAll('\\','/')):'"$dir"/'+quote(rel.replaceAll('\\','/'));
+  };
+  return ['#!/bin/sh','# Pacer local CLI',
+   'self=$(LC_ALL=C.UTF-8 /usr/bin/cygpath -am "$0") || { echo "Pacer: this command needs Git Bash. Use pacer.cmd instead." >&2; exit 127; }',
+   'dir=${self%/*}',
+   'node='+location(node),
+   'installed="${PROGRAMFILES:-$ProgramFiles}/nodejs/node.exe"',
+   'if [ -f "$installed" ]; then node=$installed; fi',
+   'MSYS2_ARG_CONV_EXCL="*" exec "$node" '+location(commandFile)+' "$@"',''].join('\n');
  }
  function group(key){
   const cmd=win?'cmd.exe /d /c call "'+bin+'" hook --host '+key:quote(bin)+' hook --host '+key;
@@ -187,7 +205,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
   const keepInstalled=keepCommand&&install&&prior!==null;
   if(keepInstalled){
    next.launcher=previous.launcher;
-   if(win)next.commands=previous.commands;
+   if(win){next.commands=previous.commands;next.shell=previous.shell}
   }else{
    if(win){
     next.commands={};
@@ -198,6 +216,16 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
      if(want)next.commands[name]=digest(body);
      stage(file,current,body);
     }
+    // Another program's pacer file, or one the user edited, stays as it is. It must not stop pacer.cmd from
+    // being installed or updated. Its digest is kept, so undoing an edit makes the file Pacer's own again.
+    // A file identical to Pacer's script is Pacer's too: an earlier version drops the digest from the manifest.
+    const script=shellScript();
+    let current;
+    try{current=read(shell)}catch{}
+    if(current===null||current===script||current!==undefined&&digest(current)===previous.shell){
+     if(install)next.shell=digest(script);
+     stage(shell,current,install?script:null);
+    }else next.shell=previous.shell;
    }
    if(install){
     const wrapper=commandLine();
