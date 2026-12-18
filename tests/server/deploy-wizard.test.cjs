@@ -19,8 +19,9 @@ const gitFolders = [process.env.ProgramFiles, process.env.ProgramW6432, process.
   process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')].filter(Boolean);
 const bash = windows ? gitFolders.map(dir => path.join(dir, 'Git', 'bin', 'bash.exe')).find(file => fs.existsSync(file)) : 'bash';
 const missingBash = 'Git for Windows bash.exe was not found in the standard install folders.';
-// On CI a missing bash fails these tests, so a passing run always covered them.
-const options = { skip: bash || process.env.CI ? false : missingBash, timeout: 120000 };
+// On CI a missing bash fails these tests, so a passing run always covered them. Each wizard run starts dozens of
+// programs, which is slow on a busy Windows computer, so the timeout only guards against a hang.
+const options = { skip: bash || process.env.CI ? false : missingBash, timeout: 600000 };
 
 const WORKER = 'https://pacer-sync.made-up.workers.dev';
 const MAIL_ADMIN = 'made-up-mail-admin-token-5d21';
