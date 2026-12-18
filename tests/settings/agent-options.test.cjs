@@ -161,10 +161,11 @@ test('a provider that is not allowed is refused, however low its limits are',()=
  }
 });
 test('more work is not planned for after a five-hour reset that comes too late for this week',()=>{
- for(const model of [undefined,'fable'])for(const delta of [-2,10])for(const [weekly,session] of [[2,3],[2,2],[1,.95],[.5,.8],[4,4.9]]){
+ for(const model of [undefined,'fable'])for(const delta of [-2,10])for(const [weekly,session] of [[2,3],[2,2],[1,.95],[4,3.5],[.5,.8],[4,4.9]]){
   const a=ask({weekLeft:40,delta,resetAt:fixed+weekly*hour,session:limit(fixed,6,session)},{model});
   complete(a);assert.ok(!ids(a).includes('more'),JSON.stringify(a.options));
-  assert.notEqual(a.suggestion.option,'wait','waiting would lose what is left of the week');
+  assert.ok(a.options.every(o=>!o.startAt||Date.parse(o.startAt)<fixed+weekly*hour),'waiting would lose what is left of the week');
+  if(delta<0)assert.match(a.suggestion.reason,session<weekly?/little time is left.*after the five-hour reset/:/the week resets before/);
  }
  assert.equal(ask({weekLeft:40,delta:-2,resetAt:fixed+10*hour,session:limit(fixed,6,3)}).suggestion.option,'more','there is time after this one');
 });

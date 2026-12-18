@@ -295,7 +295,8 @@ function optionsFor(result,p,row,prefs,workers,fable,now){
   reason=(p.state==='spent'?'today’s budget is used up':'no budget is planned for these hours')+' and '+away;
  }else if(low.length&&p.state==='fast'&&!over&&!p.reasons.includes('low-today')){
   order=['more',fable&&fableLow?'essential':'keep',fable&&fableLow?'lighter':'essential',fable&&fableLow?'wait':switching,'wait'];
-  if(late){suggested=fableLow?'essential':'keep';reason='the week resets before more five-hour usage can help'}
+  if(late){order=['keep','essential',fable?'lighter':switching];suggested=fableLow?'essential':'keep';
+   reason=sessionReset<reset?'little time is left in the week after the five-hour reset':'the week resets before more five-hour usage can help'}
   else if(sessionLow&&sessionReset-now<=hour){suggested=room?'more':'wait';reason='the five-hour limit resets in '+span(sessionReset-now)}
   else{suggested='essential';reason=fable&&fableLow?'Fable has '+percent(p.fable.left)+' left and Opus can do the rest':'the five-hour limit has '+percent(session.left)+' left until '+clock(sessionReset)}
  }else if(p.state==='fast'){
