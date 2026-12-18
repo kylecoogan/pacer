@@ -91,7 +91,7 @@ readingStore=createReadings();
 checks=createManualChecks(readingStore);
 refreshes=createRefreshes();
 recovery=createRecovery(readingStore);
-const sourceManager=Sources.create({config:sourceConfig,reachable:async port=>!!(await L.read(port)),exists:fs.existsSync,running:file=>new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command','$pacerFile=$env:PACER_LAUNCHER_PATH; $pacerName=[IO.Path]::GetFileNameWithoutExtension($pacerFile); $pacerFound=@(Get-Process -Name $pacerName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $pacerFile }); if($pacerFound.Count -gt 0){"running"}else{"stopped"}'],{windowsHide:true,timeout:10000,env:{...process.env,PACER_LAUNCHER_PATH:file}},(err,out)=>resolve(Sources.processState(err,out)))),launch:file=>new Promise((resolve,reject)=>{const child=require('node:child_process').spawn(file,[],{cwd:path.dirname(file),windowsHide:true,detached:true,stdio:'ignore'});child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});})});
+const sourceManager=Sources.create({config:sourceConfig,quitting:()=>quitting,reachable:async port=>!!(await L.read(port)),exists:fs.existsSync,running:file=>new Promise(resolve=>execFile('powershell.exe',['-NoProfile','-NonInteractive','-Command','$pacerFile=$env:PACER_LAUNCHER_PATH; $pacerName=[IO.Path]::GetFileNameWithoutExtension($pacerFile); $pacerFound=@(Get-Process -Name $pacerName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $pacerFile }); if($pacerFound.Count -gt 0){"running"}else{"stopped"}'],{windowsHide:true,timeout:10000,env:{...process.env,PACER_LAUNCHER_PATH:file}},(err,out)=>resolve(Sources.processState(err,out)))),launch:file=>new Promise((resolve,reject)=>{const child=require('node:child_process').spawn(file,[],{cwd:path.dirname(file),windowsHide:true,detached:true,stdio:'ignore'});child.once('error',reject);child.once('spawn',()=>{child.unref();resolve();});})});
 function saveSourceState(){fs.writeFileSync(path.join(data,'SOURCE-LAUNCH-STATUS.json'),JSON.stringify({checkedAt:new Date().toISOString(),state:[...sourceManager.states.values()],recovery:sourceManager.recoveryState(),launchAttempts:[...sourceManager.attempts.keys()],windowsAutostart:false},null,2));}
 const detectCli=Setup.discovery({
  installed:name=>name==='Gemini'?!!Gemini.binary():isMac&&require('./mac/mac-collector.cjs').installed(name),
@@ -278,12 +278,10 @@ function renewForAgent(name){
  return require('./providers/reading-recovery.cjs').forAgent({
   renew:n=>recovery.renew(n),
   offline:n=>!isMac&&n!=='Gemini'&&readingStore.view(n).model.collection.state==='offline',
-  async relaunch(n){
-   const found=await sourceManager.recover([n]);
-   if(found.length)saveSourceState();
-   return found;
-  },
-  answers:async()=>quitting||!!await L.read(port)
+  relaunch:n=>sourceManager.recover([n]),
+  save:saveSourceState,
+  answers:async()=>!!await L.read(port),
+  quitting:()=>quitting
  })(name);
 }
 function checkSource(name){

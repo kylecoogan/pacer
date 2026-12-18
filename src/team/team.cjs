@@ -63,7 +63,9 @@ function team({home=os.homedir(),platform=process.platform}={}){
 function buildSnapshot({report,history=[]}){
  if(report?.version!==1||!Number.isSafeInteger(report.updatedAt))throw Error('Build the snapshot from a current agent report.');
  if(!Array.isArray(history))throw Error('History must be a list.');
- const snapshot={version:snapshotVersion,reportedAt:new Date(report.updatedAt).toISOString(),data:{report,history}};
+ // When a week was refilled, and to how much, is for this computer's own estimates. The user has not agreed to share it.
+ const accounts=report.accounts?.map(({refill,...account})=>account);
+ const snapshot={version:snapshotVersion,reportedAt:new Date(report.updatedAt).toISOString(),data:{report:accounts?{...report,accounts}:report,history}};
  if(Buffer.byteLength(JSON.stringify(snapshot))>snapshotLimit)throw Object.assign(Error('The snapshot is over 64 KB. Send less history.'),{code:'too_large'});
  return snapshot;
 }

@@ -3,7 +3,7 @@ const path=require('node:path');
 const SOURCES=[{name:'Codex',port:4317,exe:'CodexPace.exe'},{name:'Claude',port:4318,exe:'ClaudePacer-v0.3.exe'}],RECOVERY_DELAYS=[60000,120000,300000],MAX_RECOVERY_CHECKS=3;
 // A failed process probe is unknown, never evidence that a collector is running.
 function processState(error,output){if(error)return null;const text=String(output||'').trim();return text==='running'?true:text==='stopped'?false:null;}
-function create({config={},reachable,running,exists,launch,now=Date.now}){
+function create({config={},reachable,running,exists,launch,quitting=()=>false,now=Date.now}){
  const attempts=new Map(),states=new Map(),health=new Map();let pending=null;
  const record=name=>{if(!health.has(name))health.set(name,{missingReads:0,checks:0,checkedAt:0,nextCheckAt:0,lastLaunchAt:null});return health.get(name);};
  const set=(name,state,reason)=>{const value={name,state,...(reason?{reason}:{})};states.set(name,value);return value;};
@@ -19,6 +19,8 @@ function create({config={},reachable,running,exists,launch,now=Date.now}){
   if(!recovery&&attempts.has(name))return set(name,'offline','The existing '+name+' Pacer did not become available. Open it to check its status.');
   if(recovery&&h.missingReads===0)return set(name,'available');
   try{if(await reachable(port)){observe(name,true);return states.get(name);}}catch{}
+  // The checks above take time, and the app can start to quit meanwhile.
+  if(quitting())return set(name,'offline','Pacer is closing.');
   attempts.set(name,true);h.lastLaunchAt=now();
   try{await launch(file);return set(name,'starting','Starting the existing '+name+' Pacer.');}catch{return set(name,'offline','The existing '+name+' Pacer could not be opened.');}
  }

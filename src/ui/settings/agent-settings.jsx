@@ -50,7 +50,7 @@ export function AgentSettings({agents:a,update,info,providers,preview}){
     <div className="clients">{Object.entries(clients).map(([key,name])=><Toggle key={key} id={'client-'+key} value={a.clients.includes(key)} onChange={v=>toggle('clients',key,v)}>
      {name}{info.connected?.includes(key)?<small>Linked</small>:info.detected?.includes(key)?<small>Found</small>:null}
     </Toggle>)}</div>
-    <Toggle id="agent-alerts" value={a.alerts} onChange={alerts=>update({alerts})}>Also warn these agents when usage is fast or a budget runs low</Toggle>
+    <Toggle id="agent-alerts" value={a.alerts} onChange={alerts=>update({alerts})}>Also tell these agents when usage is fast, a budget runs low or usage would go unused</Toggle>
     <p className="intro agent-disclosure">{a.clients.length?'Saving adds a short instruction to each selected agent’s settings'+(a.alerts?', plus a warning step where the agent supports one.':'.')+' Start a new agent session to use it.':'Saving only installs the Pacer command. Your agents’ settings won’t change.'}{a.alerts&&a.clients.includes('codex')?' In Codex, run /hooks to review the warning step.':''}</p>
     {notice?<p className="attention">Pacer couldn’t confirm an agent link. Save these settings to reconnect.</p>:null}
    </>}
@@ -74,7 +74,7 @@ export function AgentSettings({agents:a,update,info,providers,preview}){
    </div>
    <div>
     <Advice agents={a} providers={providers} info={info}/>
-    <details><summary>Commands and unlinking</summary><p className="intro">Try <code>pacer status</code> in a terminal. Agents run <code>pacer plan --json</code> before starting other agents. These are suggestions. Pacer can’t stop a running task, approve spending or use a reset.</p>
+    <details><summary>Commands and unlinking</summary><p className="intro">Try <code>pacer status</code> in a terminal. Agents run <code>pacer plan --json</code> before starting other agents. These are suggestions. In a conversation, agents should show you the options and let you choose. Pacer can’t stop a running task, approve spending or use a reset.</p>
     <p className="intro">To unlink an agent, uncheck it and save. Turning access off removes everything Pacer added to your agents. It also removes the Pacer command, unless team mode is on. Your other agent settings stay in place.</p></details>
    </div>
   </section>:<section className="agent-explain">

@@ -1,0 +1,210 @@
+{
+ "on plan": {
+  "answers": "yes:proceed:2",
+  "digest": "bde07e686aead9f68251bc5b4bbe7ec5f2f9fc9cdfc5a559a758f0a0ce215ec8"
+ },
+ "on plan · Fable": {
+  "answers": "yes:proceed:2",
+  "digest": "bde07e686aead9f68251bc5b4bbe7ec5f2f9fc9cdfc5a559a758f0a0ce215ec8"
+ },
+ "behind plan": {
+  "answers": "yes:proceed:2",
+  "digest": "cc2a1cdede8c4c3b500da0ebaa122942c0ce455088ac72d08ad2d046473b687e"
+ },
+ "behind plan · Fable": {
+  "answers": "yes:proceed:2",
+  "digest": "cc2a1cdede8c4c3b500da0ebaa122942c0ce455088ac72d08ad2d046473b687e"
+ },
+ "ahead of plan": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "b9e5f6b91a5b7b5e587f4394fc75859109e2453b2257d185903471f4f9ec1ba8"
+ },
+ "ahead of plan · Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "b9e5f6b91a5b7b5e587f4394fc75859109e2453b2257d185903471f4f9ec1ba8"
+ },
+ "little of today left": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "a4647bfa02dce0c2977b6114ecc7cdeb82f064d498f0be8937ece8d444fd9adb"
+ },
+ "little of today left · Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "a4647bfa02dce0c2977b6114ecc7cdeb82f064d498f0be8937ece8d444fd9adb"
+ },
+ "low five-hour": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "915ef5d93ee1d675ead8ba2967af7c9c350679af4ff2aa223ff0e202dd3b7cda"
+ },
+ "low five-hour · Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "915ef5d93ee1d675ead8ba2967af7c9c350679af4ff2aa223ff0e202dd3b7cda"
+ },
+ "low Fable": {
+  "answers": "yes:proceed:2",
+  "digest": "42062778560dded173f68bb439f0f99e6f85a069a4464ef5187012b7eb8f8996"
+ },
+ "low Fable · Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "9a136b96c0e6cf15929e7f19c24cf6df6d3e883fd7751d584e761d17b34a7458"
+ },
+ "low five-hour and Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "669ad20447d440afe94328c4afe93d50a0d5b2637a6b5e1d33c0ec5caa66aaf1"
+ },
+ "low five-hour and Fable · Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "1d4dbbb96cfd9707e7b6d8584638ff4a3ec19f75595677cf8687ea5b2a424c48"
+ },
+ "ahead with a low five-hour": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "771f798db13c83dfc1567bb36da7b771ba188d13a3b975afabd7635a8ee8ad36"
+ },
+ "ahead with a low five-hour · Fable": {
+  "answers": "no:slow:1 no:pause:0 yes:proceed:2 yes:slow:1",
+  "digest": "771f798db13c83dfc1567bb36da7b771ba188d13a3b975afabd7635a8ee8ad36"
+ },
+ "today spent": {
+  "answers": "no:pause:0 no:solo:0 yes:solo:0",
+  "digest": "303b3123c3f39cb24b0614a18da4e07acc42ec98533a4ef1d44ae039f3264507"
+ },
+ "today spent · Fable": {
+  "answers": "no:pause:0 no:solo:0 yes:solo:0",
+  "digest": "303b3123c3f39cb24b0614a18da4e07acc42ec98533a4ef1d44ae039f3264507"
+ },
+ "outside the plan": {
+  "answers": "no:pause:0 no:solo:0 yes:solo:0",
+  "digest": "53123ab85f98c713ba8bf4a53d26db39d01f49cdf7cfb27414268a3012618ecd"
+ },
+ "outside the plan · Fable": {
+  "answers": "no:pause:0 no:solo:0 yes:solo:0",
+  "digest": "53123ab85f98c713ba8bf4a53d26db39d01f49cdf7cfb27414268a3012618ecd"
+ },
+ "nothing scheduled": {
+  "answers": "no:pause:0 no:solo:0 yes:solo:0",
+  "digest": "440863e621a7b4d3d184249df7b53e7337ed703ca70584d11b857dbbc3fe5866"
+ },
+ "nothing scheduled · Fable": {
+  "answers": "no:pause:0 no:solo:0 yes:solo:0",
+  "digest": "440863e621a7b4d3d184249df7b53e7337ed703ca70584d11b857dbbc3fe5866"
+ },
+ "week used up": {
+  "answers": "no:pause:0",
+  "digest": "67fdaed73fbdf73760f84a72d359cd6bdc3e7b2b87f3be15ab2b32a3cf16f2a3"
+ },
+ "week used up · Fable": {
+  "answers": "no:pause:0",
+  "digest": "67fdaed73fbdf73760f84a72d359cd6bdc3e7b2b87f3be15ab2b32a3cf16f2a3"
+ },
+ "five-hour used up": {
+  "answers": "no:pause:0",
+  "digest": "7bd35efaa2fec4cc54ef1d5648c8af4ce0a8106de2b8b43cd6530a0650bdb679"
+ },
+ "five-hour used up · Fable": {
+  "answers": "no:pause:0",
+  "digest": "7bd35efaa2fec4cc54ef1d5648c8af4ce0a8106de2b8b43cd6530a0650bdb679"
+ },
+ "Fable used up": {
+  "answers": "yes:proceed:2",
+  "digest": "184afc175a6edb2bb977ac1963b3f9cf216eb2a864f2bd514385bb56c4f41284"
+ },
+ "Fable used up · Fable": {
+  "answers": "no:pause:0",
+  "digest": "a5a82503d6007a5b299d6e2777beea056f88ba95eb7ff74861906592b35d75a9"
+ },
+ "near the reserve": {
+  "answers": "no:pause:0",
+  "digest": "0ff1185560275b5bf99636688d6a4189d34d0e9f71b2d63c555712818e85d5ce"
+ },
+ "near the reserve · Fable": {
+  "answers": "no:pause:0",
+  "digest": "0ff1185560275b5bf99636688d6a4189d34d0e9f71b2d63c555712818e85d5ce"
+ },
+ "no Fable reading": {
+  "answers": "yes:proceed:2",
+  "digest": "8a09b0ccac68eb7a74fe4087282784692dccb19e742d352b5ab938342f485e39"
+ },
+ "no Fable reading · Fable": {
+  "answers": "no:verify:0",
+  "digest": "336a17d71bdb3fcf5a9ead0f6b9c32204953160c9b42dfe81cc1684e2078ea7f"
+ },
+ "old five-hour reading": {
+  "answers": "no:verify:0",
+  "digest": "23b5cfa2f961bebafcd0591a259e3f2ca2f329ed09a8896a17c43ddcc7a3f547"
+ },
+ "old five-hour reading · Fable": {
+  "answers": "no:verify:0",
+  "digest": "23b5cfa2f961bebafcd0591a259e3f2ca2f329ed09a8896a17c43ddcc7a3f547"
+ },
+ "old reading": {
+  "answers": "no:verify:0",
+  "digest": "b8035fb723923c49aa0a0d3c384030e044509b22a7ecc7cd0d2fce95fef39713"
+ },
+ "old reading · Fable": {
+  "answers": "no:verify:0",
+  "digest": "b8035fb723923c49aa0a0d3c384030e044509b22a7ecc7cd0d2fce95fef39713"
+ },
+ "signed out": {
+  "answers": "no:verify:0",
+  "digest": "5913ab0b233b44a3aef36ae9a8e8ea262304d35b2b1cd983b70cbc289848338b"
+ },
+ "signed out · Fable": {
+  "answers": "no:verify:0",
+  "digest": "5913ab0b233b44a3aef36ae9a8e8ea262304d35b2b1cd983b70cbc289848338b"
+ },
+ "signed out, then no answer": {
+  "answers": "no:verify:0",
+  "digest": "c5bbea12fed74689041476786a7345cc4afd2be9b782dfcc4b98bd65a5aca478"
+ },
+ "signed out, then no answer · Fable": {
+  "answers": "no:verify:0",
+  "digest": "c5bbea12fed74689041476786a7345cc4afd2be9b782dfcc4b98bd65a5aca478"
+ },
+ "five-hour limit unknown": {
+  "answers": "no:verify:0",
+  "digest": "1fbb8a5d1a0ad96ddcdbcadc7f4534a16489f64d189ed2a0859e68a72485decf"
+ },
+ "five-hour limit unknown · Fable": {
+  "answers": "no:verify:0",
+  "digest": "1fbb8a5d1a0ad96ddcdbcadc7f4534a16489f64d189ed2a0859e68a72485decf"
+ },
+ "Fable limit unknown": {
+  "answers": "yes:proceed:2",
+  "digest": "c081d60535d836a25459490cdb43a5df4fda41f78558e4b54876c580a7efe273"
+ },
+ "Fable limit unknown · Fable": {
+  "answers": "no:verify:0",
+  "digest": "24bd078e97d197e6cbf0d9053356e8453aa8c2ab84e4fb61dc58ea74f256e13f"
+ },
+ "new schedule": {
+  "answers": "no:verify:0",
+  "digest": "ec13d5a3a11ad2d7bc4918730c341748875438f611f078431ceeda38e260a44a"
+ },
+ "new schedule · Fable": {
+  "answers": "no:verify:0",
+  "digest": "ec13d5a3a11ad2d7bc4918730c341748875438f611f078431ceeda38e260a44a"
+ },
+ "offline": {
+  "answers": "no:verify:0",
+  "digest": "b7ae0a534d0cb9b224e8ae82b0ce3955d7476b0e0c3640cc7eca2d8f5a781934"
+ },
+ "offline · Fable": {
+  "answers": "no:verify:0",
+  "digest": "b7ae0a534d0cb9b224e8ae82b0ce3955d7476b0e0c3640cc7eca2d8f5a781934"
+ },
+ "no pace": {
+  "answers": "no:verify:0",
+  "digest": "59977e95845f1a994b52a170019385a7b00abc1dba63b681336aa6b1f14768f9"
+ },
+ "no pace · Fable": {
+  "answers": "no:verify:0",
+  "digest": "59977e95845f1a994b52a170019385a7b00abc1dba63b681336aa6b1f14768f9"
+ },
+ "reset soon": {
+  "answers": "yes:proceed:2",
+  "digest": "23b6b698455168892986c66fb5c11c9e6ccdb8c4f303892ae069d91f615837da"
+ },
+ "reset soon · Fable": {
+  "answers": "yes:proceed:2",
+  "digest": "23b6b698455168892986c66fb5c11c9e6ccdb8c4f303892ae069d91f615837da"
+ }
+}

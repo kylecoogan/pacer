@@ -16,8 +16,10 @@ function instructions(platform){
  const loc=platform==='win32'?'In PowerShell, use & "$HOME\\.local\\bin\\pacer.cmd" if pacer is outside PATH.':'Use "$HOME/.local/bin/pacer" if pacer is outside PATH.';
  return [start,'## Local Pacer',
  'Before drafting a spec, making a substantial plan, starting a large batch, or delegating to local agents, run pacer plan --json with --provider Codex, Claude, or Gemini for the intended provider and --workers N for the proposed new workers. '+loc,
- 'Add --locked for a named provider or model, --model fable for Fable, and --available with comma-separated approved providers when the task restricts choices. During interactive work, flag fast usage once and let the user decide whether to slow down, defer, or switch.',
- 'Only for explicitly unattended work, add --mode autonomous. Follow the returned advice for new work and recheck between batches or after a reset. A pause preserves progress. Old or missing data grants no extra capacity. Never ask the user to open Pacer or to refresh a reading: pacer plan already asks the app for a new one. If it still answers verify, check again in about a minute. If that fails too, continue with the last known numbers it gives, say how old they are, and keep new work small. Ask the user to sign in again only when the reason is sign-in. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
+ 'Add --locked for a named provider or model, --model fable for Fable, and --available with comma-separated approved providers when the task restricts choices.',
+ 'Pacer gives facts and a suggestion. You decide together with the user, using the task and what you know. When the answer lists options, offer the user all of them in plain words: what each one means, and which one you suggest and why. Include doing more whenever it is listed. Do not offer only ways to cut back. What hardFacts lists is not open to choice. Never offer a provider the user has not allowed, a limit at 0%, buying usage, or a banked reset.',
+ 'An earlier choice or a saved preference is a starting point, not today’s answer. When usage, the reset, or the user’s schedule has changed since then, offer the options again, with the earlier choice as your suggestion unless the change makes another one fit better. Ask once per change, not at every turn, and keep agreed work going meanwhile, except on a used-up limit or the user’s reserve. Pacer’s pace assumes the user’s usual hours. If the user mentions hours away or extra time today, run pacer plan, say how that changes the options, and offer them. For example, hours away can leave today’s budget unused, so doing more now can fit.',
+ 'Only for explicitly unattended work, add --mode autonomous. Nobody is there to ask, so the answer has facts and a suggestion, and you decide within the user’s instructions. Recheck between batches or after a reset. A pause preserves progress. Old or missing data grants no extra capacity. Never ask the user to open Pacer or to refresh a reading: pacer plan already asks the app for a new one. If it still answers verify, check again in about a minute. If that fails too, continue with the last known numbers it gives, say how old they are, and keep new work small. Ask the user to sign in again only when the reason is sign-in. Respect the user’s current instructions and permissions. A recommendation never authorizes a provider change, model change, charge, reset, or cloud job.',
  end].join('\n');
 }
 function linker({home=os.homedir(),platform=process.platform,node=process.execPath,cli=path.join(__dirname,'agent-cli.cjs'),io=fs}={}){
@@ -29,7 +31,7 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
  // On Windows the command runs from a copy in .pacer/cli that keeps the app's src/ layout, so agents/ and
  // team/ files find each other. Earlier versions copied three files directly into .pacer/cli; an update
  // removes those copies while they are still Pacer's own.
- const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs','agents/refresh-request.cjs',
+ const cliFiles=['agents/agent-cli.cjs','agents/agent-advice.cjs','agents/agent-links.cjs','agents/agent-team.cjs','agents/hook-memory.cjs','agents/refresh-request.cjs',
   'team/team.cjs','team/team-rules.cjs','team/token-store.cjs','team/team-cache.cjs','team/sync-client.cjs'];
  const legacyFiles=['agent-cli.cjs','agent-advice.cjs','agent-links.cjs'];
  const cliFile=name=>path.join(root,'cli',...name.split('/'));
@@ -282,8 +284,10 @@ function linker({home=os.homedir(),platform=process.platform,node=process.execPa
    if(digest(text)===key)stage(file,text,null);
   }
   if(!enabled){
-   const report=path.join(root,'agent-status.local.json');
-   stage(report,read(report),null);
+   for(const name of ['agent-status.local.json','hook-seen.local.json']){
+    const file=path.join(root,name);
+    stage(file,read(file),null);
+   }
   }
   stage(manifest,saved,install?JSON.stringify(next,null,2)+'\n':null);
   const done=[];

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
-const {plan,handoff,names,reasons}=require('./agent-advice.cjs');
+const {plan,handoff,names,reasons,optionLines,meanwhile,clock,span}=require('./agent-advice.cjs');
+const memory=require('./hook-memory.cjs');
 const {ask,answered}=require('./refresh-request.cjs');
 const {memberName}=require('../team/team-rules.cjs');
 const usage=`Pacer · Local budget checks
@@ -19,6 +20,16 @@ const usage=`Pacer · Local budget checks
 --locked keeps the requested provider. --available restricts the choices further.
 Worker counts are recommendations for a new batch. Pacer never spawns agents,
 consumes a banked reset, or grants permission to use another account.
+
+Pacer gives facts and a suggestion. The agent decides together with the user, using the
+task and what it knows. When there is a real choice, plan lists 3 or 4 options that fit
+the numbers, with one suggested. Offer them all to the user in plain words. An earlier
+choice is a starting point, not today's answer: offer the options again when usage, the
+reset or the user's schedule has changed, once per change, and keep agreed work going
+meanwhile. The pace assumes the user's usual hours, so time away or extra time today can
+change which option fits. With --mode autonomous nobody is there to ask: the answer has
+facts and a suggestion only, and the agent decides. Hard facts are not open to choice: a
+limit at 0%, a missing or old reading, and what the user set in Pacer.
 
 Old or missing readings: plan asks the running Pacer app for a new reading and waits up
 to 20 seconds for it. Add --no-wait to answer at once. If no new reading comes, the
@@ -45,7 +56,12 @@ unless you add --include-self. Pacer only suggests; nothing is sent.
 
 JSON fields (every result has version: 1; times are ISO strings, ages in seconds):
   plan --json: mode, requested, asOf, provider, action, workers, recheckAt, reason,
-    message, alternatives, handoff, and providers[]: name, state, reasons, asOf,
+    message, suggestion (option, text, reason), options[] (id, label, means, provider,
+    model, workers, startAt, needsApproval, suggested; empty when there is no choice),
+    limits[] (limit, left, resetAt, secondsUntilReset, status, and for the week aheadBy),
+    hardFacts[] (kind, limit, text), workerCap (requested and maximum, or null),
+    unusedAtReset (an estimate in % of the week, or null), note, alternatives, handoff,
+    and providers[]: name, state, reasons, asOf,
     weekLeft, todayLeft, budget, estimated, dayEnds, resetAt, recheckAt, aheadBy,
     session, fable, banked, old, lastKnown, lastAttempt. Also old (true when there is
     no current reading), lastKnown (weekLeft, todayLeft, budget, aheadBy, resetAt,
@@ -143,7 +159,7 @@ async function current(file,decide,providers){
  }
 }
 const pct=n=>n==null?'unknown':n+'%';
-const when=iso=>iso?new Date(iso).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'}):'unknown';
+const when=iso=>iso?clock(iso,true)+(Date.parse(iso)>Date.now()?' (in '+span(Date.parse(iso)-Date.now())+')':''):'unknown';
 function summary(p){
  if(p.state==='unknown')return p.name+' · '+reasons[p.reasons[0]]+(p.asOf?' · last reading '+when(p.asOf):'');
  const fields=[p.name+' · '+p.state,pct(p.todayLeft)+' today'+(p.estimated?' (estimate)':''),pct(p.weekLeft)+' week left', 'resets '+when(p.resetAt)];
@@ -153,18 +169,28 @@ function summary(p){
  if(p.aheadBy!=null)fields.push(Number(Math.abs(p.aheadBy).toFixed(2))+' points '+(p.aheadBy>0?'above':'below')+' plan');
  return fields.join(' · ');
 }
-function context(report,host,now,options={}){
+// What the hook would tell this host now: the answer and its words, or null.
+function warning(report,host,now,options={}){
  if(!report?.preferences?.alerts||!Object.hasOwn(hostNames,host))return null;
  const provider=hostNames[host];
  if(options.model&&provider!=='Claude'||options.provider&&options.provider!==provider)return null;
  const result=plan(report,{...options,provider,mode:'interactive'},now);
- if(result.action!=='ask')return null;
- const row=result.providers.find(p=>p.name===provider);
- const message='Pacer · '+summary(row)+'. For interactive work, '+result.message+
-  ' For unattended work, check Pacer with --mode autonomous before the next large step or delegation. Respect user choices and provider restrictions. Do not repeat an acknowledged warning unless the situation changes.';
- return host==='antigravity'?{injectSteps:[{systemMessage:{systemMessage:message}}]}:
-  {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:message}};
+ // Being behind plan is no news at every prompt. Usage that the next reset would throw away is.
+ if(result.action!=='ask'&&!(result.options.length&&(result.action==='slow'||result.unusedAtReset!==null)))return null;
+ const row=result.providers.find(p=>p.name===provider),best=result.options.findIndex(o=>o.suggested);
+ const text=['Pacer · '+summary(row)+'.',...result.hardFacts.map(f=>f.text),
+  ...(result.options.length?['For interactive work, offer the user all of these options once, in plain words, and let them decide.'+meanwhile(row),
+   ...optionLines(result.options),'Suggested: '+(best+1)+', because '+result.suggestion.reason+'.',
+   'An earlier choice is a starting point, not today’s answer. '+result.note]:[result.message]),
+  'For unattended work, do not ask: check Pacer with --mode autonomous and decide.'].join('\n');
+ return {result,text};
 }
+function context(report,host,now,options={}){
+ const found=warning(report,host,now,options);
+ return found&&wrap(host,found.text);
+}
+const wrap=(host,message)=>host==='antigravity'?{injectSteps:[{systemMessage:{systemMessage:message}}]}:
+ {hookSpecificOutput:{hookEventName:'UserPromptSubmit',additionalContext:message}};
 function main(argv){
  const [cmd='status',...args]=argv;
  if(cmd==='help'||cmd==='--help'||cmd==='-h'){console.log(usage);return 0}
@@ -192,11 +218,13 @@ function main(argv){
  if(cmd==='hook'){
   // The hook runs at every prompt, so it never asks for a reading or waits for one.
   const {report}=load(file);
-  // A hook may include the entire user prompt. Drain, never parse or retain it.
-  if(!process.stdin.isTTY)process.stdin.resume();
-  const msg=context(report,options.host,now,options);
-  if(msg)console.log(JSON.stringify(msg));
-  return 0;
+  const found=warning(report,options.host,now,options);
+  // The input can hold the entire user prompt. Only the session id is used, to tell each session once.
+  if(!found){if(!process.stdin.isTTY)process.stdin.resume();return 0}
+  return memory.session(process.stdin).then(id=>{
+   if(memory.news(path.join(path.dirname(file),memory.name),id,found.result,now))console.log(JSON.stringify(wrap(options.host,found.text)));
+   return 0;
+  });
  }
  const decide=(report,problem)=>{const at=Date.now();return {answer:plan(report,{...options,problem},at),handoff:handoff(report,options,at).handoff}};
  const show=found=>print(cmd,options,found);
@@ -211,6 +239,11 @@ function print(cmd,options,{answer,handoff}){
   if(cmd==='plan'||!answer.asOf)console.log(answer.action.toUpperCase()+' · '+answer.message+
     (answer.workers?' Up to '+answer.workers+' new worker'+(answer.workers===1?'':'s')+'.':'')+
     (answer.recheckAt?' Recheck at '+when(answer.recheckAt)+'.':''));
+  if(cmd==='plan'){
+   for(const fact of answer.hardFacts)console.log('Fixed · '+fact.text);
+   if(answer.options.length)console.log(['Options for the user:',...optionLines(answer.options),answer.note].join('\n'));
+   else if(answer.action!=='ask'&&answer.action!=='verify')console.log('Suggestion · '+answer.suggestion.text+' Reason: '+answer.suggestion.reason+'.');
+  }
  }
  return answer.asOf?0:3;
 }
