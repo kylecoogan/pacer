@@ -105,7 +105,7 @@ test('a changed timeout and an extra handler in the same group survive without d
  make('.claude/settings.json',JSON.stringify(s));
  links.configure(all,true);
  const handlers=()=>JSON.parse(get('.claude/settings.json')).hooks.UserPromptSubmit.flatMap(g=>g.hooks);
- assert.equal(handlers().filter(h=>h.args?.includes('hook')).length,1);
+ assert.equal(handlers().filter(h=>[h.command,...h.args??[]].join(' ').includes('hook --host')).length,1);
  fs.unlinkSync(path.join(home,'.codex/hooks.json'));
  make('.copilot/copilot-instructions.md',get('.copilot/copilot-instructions.md')+'An addition.\n');
  links.disconnect();
@@ -158,7 +158,7 @@ test('Windows launcher works with a Unicode home and can remove itself with a su
  assert.equal(fs.existsSync(links.bin),false);
 });
 
-test('the installed command stays usable when the desktop app folder cannot be read by an agent',t=>{
+test('the installed command stays usable when the desktop app folder cannot be read by an agent',{skip:process.platform!=='win32'&&'Only the Windows command runs from its own copy'},t=>{
  const {home,options}=homeFor(t);
  const appDir=path.join(home,'Desktop app');
  fs.mkdirSync(appDir);

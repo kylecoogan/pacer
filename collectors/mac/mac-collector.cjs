@@ -5,10 +5,19 @@ const P=require('./mac-collector-pacing.cjs'), B=require('./mac-collector-budget
 const sanitize=require('./mac-collector-sanitize.cjs');
 const settings={timezone:'America/Los_Angeles',startHour:8,endHour:24};
 
+// Apps opened from Finder get a short PATH, so add where the installers,
+// package managers and version managers put the provider tools.
+function toolFolders(home){
+  const nvm=path.join(home,'.nvm/versions/node');
+  let versions=[];
+  try{versions=fs.readdirSync(nvm).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}));}catch{}
+  return [...['.local/bin','.claude/local','.npm-global/bin','.volta/bin','.bun/bin','.asdf/shims','.local/share/mise/shims']
+    .map(dir=>path.join(home,dir)),'/opt/local/bin',...versions.map(v=>path.join(nvm,v,'bin'))];
+}
 function environment(){
   const home=os.homedir();
   const dirs=['/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin','/usr/sbin','/sbin',
-    path.join(home,'.local/bin'),'/Applications/Codex.app/Contents/Resources',
+    ...toolFolders(home),'/Applications/Codex.app/Contents/Resources',
     path.join(home,'Applications/Codex.app/Contents/Resources')];
   const env={HOME:home,PATH:[...dirs,...(process.env.PATH||'').split(':').filter(d=>d.startsWith('/'))].join(':'),
     LANG:'en_US.UTF-8',TERM:'xterm-256color',COLUMNS:'200',LINES:'80',
@@ -137,7 +146,8 @@ function create({data,spawnProcess=spawn,now=Date.now,timeoutMs=60000,settleMs=1
     try{
       const codex=name==='Codex';
       const [fileName,...args]=codex?['codex','app-server','--listen','stdio://']:claudeCommand();
-      proc=spawnProcess(fileName,args,{cwd:data||os.homedir(),env:environment(),stdio:['pipe','pipe','ignore']});
+      // The Claude shell line stops its own process group, so it must not share Pacer's.
+      proc=spawnProcess(fileName,args,{cwd:data||os.homedir(),env:environment(),stdio:['pipe','pipe','ignore'],detached:!codex});
       for(const stream of [proc,proc.stdin,proc.stdout]) stream.on('error',fail);
       proc.once('close',fail);
       timer=setTimeout(fail,timeoutMs);
@@ -161,11 +171,24 @@ function create({data,spawnProcess=spawn,now=Date.now,timeoutMs=60000,settleMs=1
     saved.clear();
     cache.clear();
   }
-  return {read,close};
+  return {read,close,openClaude:()=>openClaude(data,{spawnProcess})};
 }
 function installed(name){
  const file=name==='Codex'?'codex':'claude';
  return environment().PATH.split(':').some(dir=>{try{fs.accessSync(path.join(dir,file),fs.constants.X_OK);return true}catch{return false}});
+}
+const quote=text=>"'"+text.replaceAll("'","'\\''")+"'";
+// Claude Code asks for a sign-in, and whether to trust a folder, only in a
+// terminal window. The user answers there. Pacer never answers for them.
+function openClaude(data,{spawnProcess=spawn}={}){
+  const env=environment(),file=path.join(data,'Open Claude Code.command');
+  const config=env.CLAUDE_CONFIG_DIR?'export CLAUDE_CONFIG_DIR='+quote(env.CLAUDE_CONFIG_DIR)+'\n':'';
+  fs.writeFileSync(file,'#!/bin/sh\nexport PATH='+quote(env.PATH)+'\n'+config+'cd '+quote(data)+' && exec claude\n',{mode:0o700});
+  return new Promise((resolve,reject)=>{
+    const proc=spawnProcess('/usr/bin/open',['-a','Terminal',file],{stdio:'ignore'});
+    proc.once('error',reject);
+    proc.once('close',code=>code===0?resolve(true):reject(Error('Terminal did not open')));
+  });
 }
 module.exports={create,installed};
 
@@ -174,8 +197,12 @@ const Source=require('./mac-collector-source.cjs');
 const RefreshGuard=require('./mac-collector-refresh-guard.cjs');
 
 function claudeCommand(){
-  // macOS BSD script accepts a command vector after the transcript destination.
-  return ['/usr/bin/script','-q','/dev/null','/usr/bin/env','claude','--restricted',
+  // Claude Code needs a terminal, which /usr/bin/script supplies. script refuses
+  // the socket that Node uses for a child's input, so cat turns it into a pipe.
+  // Whichever side ends first stops the whole group, including Claude Code.
+  return ['/bin/sh','-c','{ /bin/cat; kill 0; } | { /usr/bin/script -q /dev/null '+
+    '/bin/sh -c \'stty rows 80 cols 200; exec "$@"\' sh "$@"; kill 0; }','sh',
+    '/usr/bin/env','claude','--restricted',
     '--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--tools','','--disallowedTools','mcp__*',
     '--permission-mode','plan','--no-chrome','--ax-screen-reader'];
 }

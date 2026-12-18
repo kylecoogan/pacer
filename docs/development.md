@@ -36,6 +36,7 @@ Git ignores all generated output: `build/`, `release/` and `artifacts/`.
 | --- | --- |
 | `npm test` | Logic, storage, agent links, packaging rules and the Windows collectors |
 | `npm run test:desktop` | Dashboard, setup, settings and shortcuts in hidden Electron windows |
+| `npm run test:app` | The built app itself: setup, settings, the dashboard, the strip and a restart, with real clicks and a made-up account |
 | `npm run test:mobile` | Phone display, history, pairing and controls with a local test server |
 | `npm run test:strip` | The compact strip and its popup |
 | `npm run test:installer` | A full package, installed in a temporary folder and never launched |
@@ -43,7 +44,7 @@ Git ignores all generated output: `build/`, `release/` and `artifacts/`.
 
 Each command except `check:repo` builds the app first. The interface checks use made-up readings and temporary profiles, and they save images in `artifacts/`.
 
-The [Windows workflow](../.github/workflows/windows.yml) runs on pull requests and pushes to `main`. To reproduce it from a clean checkout, run the following commands on Windows x64 with the Node.js version in `.nvmrc`.
+The [workflow](../.github/workflows/windows.yml) runs on pull requests and pushes to `main`. It runs `test:app` and `test:desktop` on Windows and macOS, and keeps screenshots of the app for a week. To reproduce the Windows package check from a clean checkout, run the following commands on Windows x64 with the Node.js version in `.nvmrc`.
 
 ```powershell
 npm run check:repo
@@ -58,7 +59,9 @@ Add a suite name to run one part, for example `npm run test:desktop -- orbit 1.5
 
 **Do not run `npm run test:desktop -- keys` while you work.** It sends real key presses to Windows.
 
-These checks do not cover a live provider account, a physical phone or a Mac. Test those yourself before you rely on them.
+**Leave `npm run test:app` to the workflow.** It opens fullscreen windows and, on Windows, needs Pacer's own port. To run it anyway, quit Pacer and use `npm run test:app -- --here`.
+
+These checks do not cover a live provider account, a physical phone or a packaged Mac app. Test those yourself before you rely on them.
 
 ## Update the screenshots
 
@@ -79,7 +82,7 @@ This creates an app folder and a `-Setup.exe` in `release/`, then installs the s
 
 ## Package for macOS
 
-The macOS archives are assembled on Windows and have not been tested on a Mac. They are unsigned and not notarized.
+The macOS archives are assembled on Windows and have not been tested on a Mac. The workflow tests the same app code there, but not the packaged app. They are unsigned and not notarized.
 
 1. Run `npm run package:win`. The macOS archives reuse its verified app files.
 2. Find the exact `electron` version in [package.json](../package.json). From the matching [Electron release](https://github.com/electron/electron/releases), download `electron-v<version>-darwin-arm64.zip` and `electron-v<version>-darwin-x64.zip` into `build/downloads/`. Leave both archives zipped.
