@@ -198,8 +198,7 @@ function retrieve(){return serialMode(retrieveDesktop);}async function retrieveD
 function publish(name,pair){
  const index=Setup.names.indexOf(name);
  last[index]=pair.model;dashboardData[index]=pair.dashboard;
- // Every reading updates the memory of omitted limits, which the agent report and the team snapshot share.
- agentBridge.full(settings,dashboardData);
+ agentBridge.remember(settings,dashboardData,{team:teamShare.view().enabled});
  if(settings.agents.enabled)agentReportError=!agentBridge.update(settings,dashboardData);
  // Runs in the background and never throws. With team mode off it returns at once without any network call.
  teamShare.reading(at=>({report:agentBridge.full(settings,dashboardData,at),history:readingStore.history?.daily(settings.schedule,settings.providers,at)??[]}));

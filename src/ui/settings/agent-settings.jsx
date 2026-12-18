@@ -75,7 +75,7 @@ export function AgentSettings({agents:a,update,info,providers,preview}){
    <div>
     <Advice agents={a} providers={providers} info={info}/>
     <details><summary>Commands and unlinking</summary><p className="intro">Try <code>pacer status</code> in a terminal. Agents run <code>pacer plan --json</code> before starting other agents. These are suggestions. Pacer can’t stop a running task, approve spending or use a reset.</p>
-    <p className="intro">To unlink an agent, uncheck it and save. Turning access off removes the Pacer command and everything it added. Your other agent settings stay in place.</p></details>
+    <p className="intro">To unlink an agent, uncheck it and save. Turning access off removes everything Pacer added to your agents. It also removes the Pacer command, unless team mode is on. Your other agent settings stay in place.</p></details>
    </div>
   </section>:<section className="agent-explain">
    <Terminal/><h2>Check before a big task</h2>

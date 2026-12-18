@@ -8,15 +8,17 @@ const {createSyncHandler,MemoryStore}=require('../../server/sync-core.cjs');
 const {handoffOptions,handoffSettings,handoff}=require(path.join(app,'agents/agent-advice.cjs'));
 const {memberName,checkServer}=require(path.join(app,'team/team-rules.cjs'));
 
-// The Team settings page, bundled for the browser as the app does. Node-only code in it would fail the bundle.
-function teamSettings(){
- const {outputFiles}=esbuild.buildSync({absWorkingDir:root,entryPoints:['src/ui/settings/team-settings.jsx'],bundle:true,write:false,
-  platform:'browser',format:'cjs',jsx:'automatic',external:['react','react/jsx-runtime','lucide-react'],logLevel:'silent'});
+// A Settings file, bundled for the browser as the app does. Node-only code in it would fail the bundle.
+function ui(file){
+ const {outputFiles}=esbuild.buildSync({absWorkingDir:root,entryPoints:['src/ui/settings/'+file],bundle:true,write:false,
+  platform:'browser',format:'cjs',jsx:'automatic',external:['react','react/jsx-runtime','react-dom','lucide-react'],
+  loader:{'.css':'empty','.png':'dataurl','.woff2':'dataurl'},logLevel:'silent'});
  const m=new Module(path.join(root,'team-settings.bundle.cjs'));
  m.paths=Module._nodeModulePaths(root);
  m._compile(outputFiles[0].text,m.id);
  return m.exports;
 }
+const teamSettings=()=>ui('team-settings.jsx');
 const accepts=check=>{try{check();return true}catch{return false}};
 const input=extra=>({enabled:true,server:'https://team.example',member:'alice',token:'made-up-token-0001',hasToken:false,...extra});
 
@@ -48,6 +50,20 @@ test('Settings accepts the server addresses that the app and the command accept'
   assert.equal(accepts(()=>checkServer(server)),ok,server);
   assert.equal(teamIssue(input({server}))==='',ok,'Settings: '+server);
  }
+});
+
+test('Settings says the Pacer command stays when agent access is turned off with team mode on',()=>{
+ const {Settings}=ui('settings.jsx'),{createElement}=require('react'),{renderToStaticMarkup}=require('react-dom/server');
+ const Setup=require(path.join(app,'settings/setup.cjs'));
+ const saved=Setup.validate({...Setup.defaults(),providers:['Codex'],agents:{enabled:true,clients:['codex'],allowed:['Codex']}});
+ // Agents disconnected from the command line: the form opens with agent access off while the saved setting is on.
+ const footer=team=>{
+  const initial={...saved,completed:true,page:'agents',platform:'win32',agentInfo:{disconnected:true},team:{enabled:team,server:'https://team.example',member:'alice',hasToken:true}};
+  const html=renderToStaticMarkup(createElement(Settings,{initial,call:async()=>{}}));
+  return /id="notice"[^>]*>(.*?)<\/span>/s.exec(html)[1].replace(/<svg.*?<\/svg>/gs,'');
+ };
+ assert.equal(footer(false),'Saving will unlink your agents and remove the Pacer command.');
+ assert.equal(footer(true),'Saving will unlink your agents. The Pacer command stays for team mode.');
 });
 
 test('every handoff setting has its accepted answers, its wording and its choice in Settings',()=>{

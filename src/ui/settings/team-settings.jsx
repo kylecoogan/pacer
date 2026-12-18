@@ -26,7 +26,7 @@ export function TeamSettings({team,change,handoff,update}){
     <div><h2>Share usage with my team</h2><p className="intro">Pacer sends your usage, daily history and preferences about once a minute. Your prompts and sign-in details stay private.</p></div>
     <label className="switch"><input type="checkbox" id="team-enabled" aria-label="Enable team mode" checked={team.enabled} onChange={e=>change({enabled:e.target.checked})}/><span/></label>
    </div>
-   {team.problem&&<p className="team-problem" id="team-problem" role="alert">{team.problem} Pacer stopped sending until you save the team settings again.</p>}
+   {team.problem&&<p className="team-problem" id="team-problem" role="alert">{team.problem}</p>}
    {team.enabled&&<div className="team-fields">
     {field('team-server','Server address','server',{type:'url',placeholder:'https://'})}
     {field('team-member','Member name','member',{placeholder:'As your admin registered you'})}

@@ -5,7 +5,8 @@
 // kept in memory. A send waits a few seconds for the rest of the reading round, and starts at most once a
 // minute. A network failure is logged quietly and tried again at a later reading; it never affects pacing.
 // A refusal (the token, the member name or the snapshot) stops the sends and shows a problem in Settings until
-// the team settings are saved again.
+// the team settings are saved again. A refusal because this computer's clock is ahead also shows a problem, but the
+// sends go on at the usual pace, and the problem clears when one succeeds.
 //
 // const share = sharer({ home, platform, fetch, log, interval, settle });
 // share.view()                       // { enabled, server, member, hasToken, problem } for Settings. Never the token.
@@ -37,7 +38,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 function sharer({home=os.homedir(),platform=process.platform,fetch=globalThis.fetch,log=()=>{},interval=sendInterval,settle=settleTime,secrets}={}){
  const t=team({home,platform}),store=secrets||t.token;
  // generation changes with every saved change, so a send started before it is dropped.
- let settings=t.readSettings(),token=null,lastAttempt=-Infinity,sending=null,latest=null,problem='',generation=0;
+ let settings=t.readSettings(),token=null,lastAttempt=-Infinity,sending=null,latest=null,problem='',stopped=false,generation=0;
  const view=()=>({enabled:!!settings?.enabled,server:settings?.server||'',member:settings?.member||'',hasToken:fs.existsSync(t.files.token),problem});
  // The team input, checked. Throws a message for Settings when it cannot be saved.
  function check(input){
@@ -59,7 +60,7 @@ function sharer({home=os.homedir(),platform=process.platform,fetch=globalThis.fe
   // Turning team mode off without a usable address keeps the saved address, switched off.
   if(server&&member)settings=t.saveSettings({enabled,server,member});
   else if(before)settings=t.saveSettings({...before,enabled:false});
-  generation++;problem='';
+  generation++;problem='';stopped=false;
   if(enabled||before?.enabled){
    // On: install or update the command team commands need. Off: remove it unless agent access still uses it.
    try{installCommand({enabled,home,node,cli})}
@@ -81,7 +82,8 @@ function sharer({home=os.homedir(),platform=process.platform,fetch=globalThis.fe
  }
  function reading(source,now=Date.now()){
   latest=source;
-  if(!settings?.enabled||problem||sending||now-lastAttempt<interval)return null;
+  // A time before the last attempt means the clock was set back, so that attempt says nothing about the pace.
+  if(!settings?.enabled||stopped||sending||now>=lastAttempt&&now-lastAttempt<interval)return null;
   lastAttempt=now;
   const started=generation,current=()=>started===generation&&settings?.enabled;
   sending=(async()=>{
@@ -95,12 +97,16 @@ function sharer({home=os.homedir(),platform=process.platform,fetch=globalThis.fe
     if(!token){log('Team mode is on, but no member token is saved.');return false}
     const {server,member}=settings;
     await client({server,token,fetch}).sendSnapshot(member,body);
+    if(current())problem='';
     return true;
    }catch(error){
     if(refusals.includes(error.code)&&current()){
-     problem=error.message;
+     stopped=true;problem=error.message+' Pacer stopped sending until you save the team settings again.';
      log('The team server refused the snapshot ('+error.code+'). Pacer stops sending until the team settings change.');
-    }else log('The team snapshot was not sent ('+(error.code||'error')+'). Pacer tries again at a later reading.');
+    }else{
+     if(error.code==='clock_ahead'&&current())problem=error.message+' Pacer keeps trying, and this message goes away once a send succeeds.';
+     log('The team snapshot was not sent ('+(error.code||'error')+'). Pacer tries again at a later reading.');
+    }
     return false;
    }finally{sending=null}
   })();

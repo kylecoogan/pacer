@@ -34,6 +34,7 @@ Errors return `{ error, message }`:
 | Status | `error` | Cause |
 | --- | --- | --- |
 | 400 | `invalid_name`, `invalid_json`, `invalid_snapshot` | A malformed name or body |
+| 400 | `clock_ahead` | `reportedAt` is more than 5 minutes ahead of the server. The sender may keep trying: a send works once its clock is right |
 | 401 | `unauthorized` | No token, or an unknown, revoked or replaced one. Any request except the health check gets this without a bearer token |
 | 403 | `forbidden` | A member writing another member's snapshot, the admin writing any snapshot, or a member managing members |
 | 404 | `unknown_member`, `not_found` | No such member or endpoint |
@@ -71,13 +72,15 @@ Pacer changes first, then agent-mail. If agent-mail then refuses:
 | `revoke` | The Pacer token no longer works, and the agent-mail token is unchanged. Run `revoke` again to finish |
 | `remove` | The member and their snapshot are out of Pacer, and the member is still in agent-mail. Run `remove` again to finish |
 
-Only a 4xx with the service's own JSON error counts as a refusal. After any other failure (no answer, a timeout, a 5xx, a 408, a redirect or a web page) the change may have been made. Then `add` takes the member out of each service that may have added them. If a service does not have the member yet, the lost add could still arrive, so `add` exits 3 and says to run it again. The other commands exit 3, say the change may have been made, and name the command to run again. A rotated, revoked or removed token cannot be brought back, so those three are finished rather than undone. Running `revoke` or `remove` again is safe.
+Only a 4xx with the service's own JSON error counts as a refusal. After any other failure (no answer, a timeout, a 5xx, a 408, a redirect or a web page) the change may have been made. Then `add` takes the member out of each service that may have added them. If another admin added the same name there at the same time, that undoes their add too, and the message says so. If a service does not have the member yet, the lost add could still arrive, so `add` exits 3 and says to run it again. The other commands exit 3, say the change may have been made, and name the command to run again. A rotated, revoked or removed token cannot be brought back, so those three are finished rather than undone. Running `revoke` or `remove` again is safe.
 
 After `revoke`, the member is still registered in both services, with their Pacer snapshot and their mail, and no one holds a working token. Pacer deletes the token. agent-mail has no revoke of its own, so the command replaces the token there and throws the new one away without showing it. agent-mail does not record this as a revoke: its member list looks the same, and the command cannot tell whether a member was revoked there before. Running `revoke` again is harmless. If the member is missing from one service, the command stops the token in the other and says so.
 
+If only agent-mail has the member, run `remove` and then `add`. When a member is removed, agent-mail sets their old mail and offers aside, so the re-added member starts with none.
+
 To let a revoked member back in, run `rotate`. It prints new tokens for both services and keeps the snapshot and mail. `rotate` also adds a member to agent-mail if only Pacer has them, which repairs a half-registered member without losing their snapshot.
 
-Exit codes: 0 done; 1 refused, nothing changed; 2 a bad command, name or setting, nothing changed; 3 the two services now differ or may differ, and the message says how and what to run next.
+Exit codes: 0 done; 1 refused, nothing changed; 2 a bad command, name or setting, nothing changed; 3 the two services now differ or may differ, and the message says how and what to run next. An `add` that is undone after an unclear answer also exits 1, although it may have undone another admin's add of that name, as its message says.
 
 ## Run it in a test
 
