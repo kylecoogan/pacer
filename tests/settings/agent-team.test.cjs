@@ -370,7 +370,7 @@ test('team commands return distinct exit codes for each error',{skip:!windows},a
  assert.match(pacer(home,'--help').stdout,/4 team mode not configured[\s\S]*5 unknown team member[\s\S]*6 team server unreachable[\s\S]*7 no team data/);
 });
 
-test('your own plan --json gains only the handoff field',t=>{
+test('your own plan --json gains only the handoff field and the saved decisions',t=>{
  const home=tempHome(t),now=Date.now();
  const own=report(now,{prefs:{enabled:true,allowed:['Claude']}});
  publish(path.join(home,'.pacer','agent-status.local.json'),own);
@@ -384,7 +384,7 @@ test('your own plan --json gains only the handoff field',t=>{
   if(args.includes('--model'))options.model='fable';
   if(args.includes('--mode'))options.mode='interactive';
   const expected=plan(own,options,Date.now());
-  assert.deepEqual(Object.keys(rest),Object.keys(expected));
+  assert.deepEqual(Object.keys(rest),[...Object.keys(expected),'decisions','moreDecisions','decisionProblem']);
   assert.deepEqual([rest.action,rest.mode,rest.provider],[expected.action,expected.mode,expected.provider]);
  }
  own.accounts[0].delta=6;publish(path.join(home,'.pacer','agent-status.local.json'),own);
