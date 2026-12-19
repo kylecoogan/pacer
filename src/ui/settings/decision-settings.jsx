@@ -44,6 +44,14 @@ export function DecisionSettings({call}){
   }catch{setProblem('Pacer couldn’t open your saved decisions. Please try again.');return false}
  }
  useEffect(()=>{ask({action:'list'})},[]);
+ // Agents save decisions too. The list stays as it is while one is being edited or deleted.
+ const busy=open!==null||removing!==null;
+ useEffect(()=>{
+  if(busy)return;
+  let live=true;
+  const timer=setInterval(()=>call('decisions',{action:'list'}).then(answer=>{if(live&&answer?.decisions)show(answer)},()=>{}),5000);
+  return()=>{live=false;clearInterval(timer)};
+ },[busy,call]);
  async function edit(id,patch){if(await ask({action:'change',id,patch}))setOpen(null)}
  async function remove(id){
   if(removing!==id)return setRemoving(id);

@@ -370,7 +370,7 @@ async function welcome(){
  await js('document.getElementById("decisions").scrollIntoView({block:"end"})');await capture('decision-edit');
  await js('document.getElementById("decision-text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}))');
  await until('!document.getElementById("decision-text")','Saving a decision must close its editor');
- assert.deepEqual(actions.findLast(a=>a[0]==='decisions')[1],{action:'change',id:'00000000',patch:{text:'Do a little more',ends:'never'}});
+ assert.deepEqual(actions.findLast(a=>a[0]==='decisions'&&a[1].action!=='list')[1],{action:'change',id:'00000000',patch:{text:'Do a little more',ends:'never'}});
  await click('[aria-label="Edit “Do a little more”"]');
  await js('document.getElementById("decision-text").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');await pause(60);
  assert.ok(!actions.some(a=>a[0]==='cancel'),'Escape in a decision must not leave settings');
@@ -378,6 +378,8 @@ async function welcome(){
  assert.equal(await js('document.querySelectorAll("#decisions li").length'),2,'Deleting asks once more');
  await click('[aria-label="Confirm deleting “Do a little more”"]');
  await until('document.querySelectorAll("#decisions li").length===1','The decision must be gone');
+ decided=[...decided,{...decided[0],id:'00000009',text:'Saved by an agent meanwhile'}];
+ await until('document.querySelectorAll("#decisions li").length===2','A decision saved by an agent must appear',8000);
  assert.equal(saves.length,0,'Decisions are saved apart from the settings');
  await capture('agents');
  await click('#usage-page');

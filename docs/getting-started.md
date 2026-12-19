@@ -129,7 +129,7 @@ pacer decision remove ID
 1. Say what a decision covers with `--provider`, `--model fable`, `--limit` or `--project`. With none of them, it covers every provider in every project.
 2. With no stated end, it ends when the limit it covers next resets, also when that limit is reset early. Use `--ends never` for a general preference, or a date such as `--ends 2027-05-07`.
 3. When two decisions name different options, the newer one counts for what it covers. The older one is set aside and returns when the newer one ends.
-4. `pacer plan` shows at most three decisions that cover the request, newest first, with what has changed since. `--json` has them in `decisions`.
+4. `pacer plan` shows at most three decisions that cover the request, newest first, with what has changed since. When there is no reading to compare with, it says so, and agents ask you again. `--json` has them in `decisions`.
 5. A decision can become the suggested option. It never changes the action, the number of agents, `handoff` or the need for your yes, and it never makes an old reading current.
 6. Decisions are small files in the `.pacer/decisions` folder in your home folder. They are never sent to the team server. Unlinking your agents keeps them. A damaged file is named and skipped.
 

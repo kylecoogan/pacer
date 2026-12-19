@@ -52,7 +52,8 @@ five-hour or today say what it covers; with none of them it covers every provide
 pacer plan. --ends is reset (the default: the next reset of that limit), never (for a
 general preference) or a date. A decision never authorizes a provider change, a charge or
 a banked reset, and never changes what teammates see. New --text drops the saved option
-unless you name --option again.
+unless you name --option again. Naming --option or what it covers counts as deciding again;
+new words or a new --ends only correct the decision. --agent is one word.
 
 Team mode: pacer team shows every member's numbers and when they were last updated.
 plan --member gives the usual advice about a teammate, unattended and locked to the

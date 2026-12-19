@@ -26,37 +26,39 @@ const windows={week:7*day,'five-hour':5*hour,today:day,fable:7*day};
 const limits=['week','five-hour','today'];
 const fail=message=>{throw Object.assign(Error(message),{userMessage:message})};
 const time=v=>Number.isSafeInteger(v)&&v>0&&v<=8640000000000000;
-// One line of plain text. Control, invisible and direction-changing characters could hide or fake something.
+// One line of plain text. Control, invisible and direction-changing characters could hide or fake something. Every kind
+// of double quotation mark becomes a single one, so the text cannot end its own quotation, and < and > become ‹ and ›,
+// so it cannot pass for a tag.
 function clean(value){
- return typeof value==='string'?value.normalize('NFC').replace(/\s/gu,' ').replace(/\p{C}/gu,'').replace(/ +/g,' ').replace(/["“”„«»]/g,"'").trim():'';
+ return typeof value==='string'?value.normalize('NFC').replace(/[\s\u2800]/gu,' ').replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu,'').replace(/ +/g,' ')
+  .replace(/["“”„‟«»＂″‶〝〞〟❝❞ʺ˝״]/gu,"'").replace(/’/g,"'").replace(/[<＜]/g,'‹').replace(/[>＞]/g,'›').trim():'';
 }
 function text(value){
  const result=clean(value);
- if(!result)fail('Say what the user decided, in plain words.');
+ if(!/[\p{L}\p{N}]/u.test(result))fail('Say what the user decided, in plain words.');
  if([...result].length>maxText)fail('Keep the decision to '+maxText+' characters. Say only what the user decided.');
  return result;
 }
 function agent(value){
  const result=clean(value);
- if(!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,29}$/u.test(result))fail('Say which agent saves this, for example --agent claude.');
+ if(!/^[\p{L}\p{N}][\p{L}\p{N}._-]{0,29}$/u.test(result))fail('Say which agent saves this in one word, for example --agent claude.');
  return result;
 }
 const choose=(value,allowed,message)=>value==null?null:allowed.includes(value)?value:fail(message);
 // The project a folder belongs to: its repository, also from a subfolder or a git worktree, or else the folder.
 function projectOf(folder){
- let dir=path.resolve(folder);
- try{dir=fs.realpathSync.native(dir)}catch{}
+ const real=p=>{try{return fs.realpathSync.native(p)}catch{return p}},dir=real(path.resolve(folder));
  for(let at=dir;;at=path.dirname(at)){
   const git=path.join(at,'.git');
   try{
    if(fs.statSync(git).isDirectory())return at;
    const main=/^gitdir: (.+?)[\\/]\.git[\\/]worktrees[\\/]/.exec(fs.readFileSync(git,'utf8').slice(0,4096));
-   return main?path.resolve(at,main[1]):at;
+   return main?real(path.resolve(at,main[1])):at;
   }catch{}
   if(at===path.dirname(at))return dir;
  }
 }
-const folded=p=>process.platform==='win32'?p.toLowerCase():p;
+// path.relative ignores case on Windows, as its folders do.
 // The folder a new decision is limited to. One that does not exist is a typing mistake and would never match.
 function projectFor(folder){
  let found=false;
@@ -66,7 +68,7 @@ function projectFor(folder){
  return project.length>maxPath?fail('The path of the --project folder is too long.'):project;
 }
 function inProject(project,folder){
- const relative=path.relative(folded(project),folded(projectOf(folder)));
+ const relative=path.relative(project,projectOf(folder));
  return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
 }
 // When the limit a decision covers next resets, by the latest reading, or null. Without a provider: the earliest.
@@ -85,9 +87,13 @@ function ended(d,report,now){
  const next=nextReset(d,report,now);
  // The limit was reset early, for example with a banked reset: its next reset has moved on. Readings drift a little.
  if(d.endsAt!==null)return d.provider!==null&&next!==null&&next>d.endsAt+hour;
+ const length=windowOf(d);
+ // The five-hour window starts with the first use. Decided before that, it is for the window that starts next.
+ if(waits(d))return next===null?now>=d.from+2*length:next-length>d.from+length;
  // Saved without a reading: it ends with the window it was saved in, as soon as a reading shows which one that was.
- return now>=d.changedAt+windowOf(d)||next!==null&&next-windowOf(d)>d.changedAt;
+ return now>=d.from+length||next!==null&&next-length>d.from;
 }
+const waits=d=>d.ends==='reset'&&d.endsAt===null&&d.limit==='five-hour'&&Object.keys(d.seen).length>0;
 function ending(value,d,report,now){
  const ends=value??'reset';
  if(ends==='never')return {ends,endsAt:null};
@@ -117,24 +123,25 @@ function scope(input){
  return {provider:model?'Claude':provider,model,limit};
 }
 function check(v,id){
- if(v?.version!==1||v.id!==id||!['reset','never','date'].includes(v.ends)||!time(v.savedAt)||!time(v.changedAt)||
+ if(v?.version!==1||v.id!==id||!['reset','never','date'].includes(v.ends)||!time(v.savedAt)||!time(v.changedAt)||!time(v.from)||
   !(v.endsAt===null||time(v.endsAt))||v.ends==='date'&&v.endsAt===null||
   !(v.project===null||typeof v.project==='string'&&path.isAbsolute(v.project)&&v.project.length<=maxPath))throw Error('damaged');
  const seen=v.seen&&typeof v.seen==='object'?Object.fromEntries(names.filter(n=>good(v.seen[n])).map(n=>[n,v.seen[n]])):{};
  return {version:1,id,text:text(v.text),agent:agent(v.agent),...scope(v),project:v.project,option:choose(v.option,optionIds,'damaged'),
-  savedAt:v.savedAt,changedAt:v.changedAt,ends:v.ends,endsAt:v.endsAt,seen};
+  savedAt:v.savedAt,changedAt:v.changedAt,from:v.from,ends:v.ends,endsAt:v.endsAt,seen};
 }
 const busy=error=>['EPERM','EACCES','EBUSY'].includes(error.code);
 const pause=()=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
 // Windows refuses some reads and replacements while another agent has the file open. That takes a moment.
-function patient(work){
- for(let tries=20;;pause())try{return work()}catch(error){if(--tries<1||!busy(error))throw error}
+const patience=()=>performance.now()+250;
+function patient(work,until=patience()){
+ for(;;pause())try{return work()}catch(error){if(!busy(error)||performance.now()>until)throw error}
 }
 const lockWait=5000,lockAge=30000;
 // One writer at a time. The lock file holds the writer's process id and a random mark. It is taken over when that
 // process is gone or the file is 30 seconds old, so a crash cannot block saving for long. Reading needs no lock.
-function locked(folder,work){
- const lock=path.join(folder,'.lock'),mine=process.pid+' '+randomUUID(),until=performance.now()+lockWait;
+function locked(folder,work,wait=lockWait){
+ const lock=path.join(folder,'.lock'),mine=process.pid+' '+randomUUID(),until=performance.now()+wait;
  const look=()=>{try{return {text:fs.readFileSync(lock,'utf8'),age:Math.abs(Date.now()-fs.statSync(lock).mtimeMs)}}catch{return null}};
  const alive=pid=>{try{process.kill(pid,0);return true}catch(error){return error.code!=='ESRCH'}};
  const left=held=>held.age>lockAge||/^\d+ /.test(held.text)&&!alive(Number.parseInt(held.text,10));
@@ -165,23 +172,34 @@ function decisions(dir){
  const alone=work=>{fs.mkdirSync(folder,{recursive:true,mode:0o700});files();return locked(folder,work)};
  function files(){
   try{
-   if(!fs.lstatSync(folder).isDirectory())throw Error('The decisions folder is not a folder.');
+   if(!fs.lstatSync(folder).isDirectory())fail('The decisions folder in .pacer is not a normal folder.');
    return fs.readdirSync(folder).filter(f=>f.endsWith('.json'));
   }catch(error){if(error.code==='ENOENT')return [];throw error}
  }
- function read(name){
-  const file=path.join(folder,name),stat=patient(()=>fs.lstatSync(file)),id=name.slice(0,-5);
+ function read(name,until){
+  const file=path.join(folder,name),stat=patient(()=>fs.lstatSync(file),until),id=name.slice(0,-5);
   if(!stat.isFile()||stat.size>maxBytes||!/^[0-9a-f]{8}$/.test(id))throw Error('damaged');
-  return check(JSON.parse(patient(()=>fs.readFileSync(file,'utf8'))),id);
+  return check(JSON.parse(patient(()=>fs.readFileSync(file,'utf8'),until)),id);
  }
- // Never throws: the usage numbers must come through whatever is in the folder.
+ // Never throws: the usage numbers must come through whatever is in the folder. All files share one short wait.
  function list({report=null,now=Date.now()}={}){
-  const found=[],damaged=[];
+  const found=[],damaged=[],until=patience();
   let all=[];
   try{all=files()}catch{damaged.push('decisions')}
-  for(const name of all)try{found.push(read(name))}catch(error){if(error.code!=='ENOENT')damaged.push(clean(name).slice(0,80))}
+  for(const name of all)try{found.push(read(name,until))}catch(error){if(error.code!=='ENOENT')damaged.push(clean(name).slice(0,80))}
   found.sort((a,b)=>b.changedAt-a.changedAt||(a.id<b.id?-1:1));
-  return {decisions:found.map(d=>({...d,active:!ended(d,report,now)})),damaged};
+  return {decisions:found.map(d=>{
+   const active=!ended(d,report,now),end=active?waits(d)?nextReset(d,report,now):null:d.ends==='reset'&&!(d.endsAt<=now&&d.endsAt)?now:null;
+   if(end)remember(d,end);
+   return {...d,active};
+  }),damaged};
+ }
+ // Keeps an end that only this reading shows, such as an early reset, for a later check without one. When it cannot be
+ // written at once, the next check tries again.
+ function remember(d,endsAt){
+  try{
+   locked(folder,()=>{const now=read(d.id+'.json');if(now.from===d.from&&now.ends===d.ends&&now.endsAt===d.endsAt)write({...now,endsAt})},0);
+  }catch{}
  }
  function write(value){
   // What reading checks is checked here first, so a decision that was saved can always be read.
@@ -202,9 +220,12 @@ function decisions(dir){
   const option=old&&words!==old.text&&input.option===undefined?null:pick('option');
   const d={version:1,id:old?.id??randomBytes(4).toString('hex'),text:words,agent:agent(pick('agent')),...covers,
    project,option:choose(option,optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
-   savedAt:old?.savedAt??now,changedAt:now};
-  const end=input.ends===undefined&&old&&!(rescoped&&old.ends==='reset')?{ends:old.ends,endsAt:old.endsAt}:ending(input.ends,d,report,now);
-  return {...d,...end,seen:situations(d,report,now)};
+   savedAt:old?.savedAt??now};
+  const end=input.ends===undefined&&old&&!(rescoped&&old.ends==='reset')?{ends:old.ends,endsAt:old.endsAt,from:old.from}:{...ending(input.ends,d,report,now),from:now};
+  // Other words or another end correct a decision. Naming what it covers or the option is deciding again: it becomes the
+  // newest, also when the clock was set back, and later checks compare with the usage of now.
+  const again=!old||rescoped||input.project!==undefined||input.option!==undefined;
+  return {...d,...end,...(again?{changedAt:Math.max(now,...list().decisions.map(x=>x.changedAt+1)),seen:situations(d,report,now)}:{changedAt:old.changedAt,seen:old.seen})};
  }
  function known(id){
   if(!/^[0-9a-f]{8}$/.test(id??''))fail('Give the decision’s id. Run pacer decision list to see it.');
@@ -218,7 +239,7 @@ function decisions(dir){
   const now=at.now??Date.now(),d=build(null,input,{...at,now});
   // Decisions that ended a month ago go, so the folder stays small.
   for(const old of list({report:at.report,now}).decisions)
-   if(!old.active&&now-(old.endsAt??old.changedAt+windowOf(old))>keepEnded)try{fs.unlinkSync(fileOf(old.id))}catch{}
+   if(!old.active&&now-(old.endsAt??old.from+2*windowOf(old))>keepEnded)try{fs.unlinkSync(fileOf(old.id))}catch{}
   if(files().length>=maxFiles)fail('There are already '+maxFiles+' saved decisions. Ask the user which to remove.');
   return write(d);
  }

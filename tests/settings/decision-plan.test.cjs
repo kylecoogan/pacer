@@ -58,9 +58,11 @@ test('a matching decision becomes the suggested option and changes nothing else'
  assert.equal(c.plan(['--provider','Codex']).suggestion.option,'slow');
 });
 test('a decision cannot move work to another provider, lift a used-up limit or make an old reading current',t=>{
- const c=setup(t,report({},{allowSwitch:true}));
+ const room=report({},{allowSwitch:true});room.accounts[0].delta=0;
+ const c=setup(t,room);
  c.save('Use Codex','--provider','Claude','--option','other');
  const other=c.plan(['--provider','Claude']);
+ assert.ok(other.options.some(o=>o.id==='other'),'the other provider is on offer');
  assert.notEqual(other.suggestion.option,'other');assert.equal(other.provider,'Claude');
  c.save('Do more','--option','more');
  const now=Date.now();
@@ -146,6 +148,26 @@ test('when usage cannot be compared, changed says so and is never empty',t=>{
  c.write(report({session:undefined}));check(['--provider','Claude'],'five');
  c.write(report({observedAt:Date.now()-5*hour}));check(['--provider','Claude'],'good then');
  c.write({...report(),accounts:report().accounts.slice(0,1)});check(['--provider','Claude'],'good then');
+ c.write(report({budget:null}));c.save('half known','--provider','Claude');check(['--provider','Claude'],'half known');check(['--provider','Claude'],'good then');
  c.write(report({state:'signin'}));check(['--provider','Claude'],'good then');
  fs.unlinkSync(file);check(['--provider','Claude'],'good then');check([],'good then');
+});
+test('a decision with an end date tells when the weekly reset has moved',t=>{
+ const c=setup(t),end=new Date(Date.now()+6*24*hour);
+ c.save('Trip','--provider','Claude','--ends',end.getFullYear()+'-'+String(end.getMonth()+1).padStart(2,'0')+'-'+String(end.getDate()).padStart(2,'0'));
+ assert.deepEqual(c.plan(['--provider','Claude']).decisions[0].changed,[]);
+ c.write(report({resetAt:Date.now()+100*hour}));
+ assert.deepEqual(c.plan(['--provider','Claude']).decisions[0].changed,['the weekly reset has moved']);
+});
+test('a decision for a project holds in its subfolders and worktrees, whatever the case of the path on Windows',t=>{
+ const c=setup(t),main=c.folder('Main'),tree=path.join(c.home,'tree'),admin=path.join(main,'.git','worktrees','tree');
+ fs.mkdirSync(admin,{recursive:true});fs.mkdirSync(tree);fs.writeFileSync(path.join(tree,'.git'),'gitdir: '+admin.replaceAll('\\','/')+'\n');
+ const saved=c.save('here','--project',tree);
+ assert.deepEqual(texts(c.plan([],main)),['here']);assert.deepEqual(texts(c.plan([],tree)),['here']);
+ assert.deepEqual(texts(c.plan([],c.folder('Main two'))),[]);
+ if(process.platform==='win32'){
+  const file=path.join(c.home,'.pacer','decisions',saved.id+'.json'),value=JSON.parse(fs.readFileSync(file,'utf8'));
+  fs.writeFileSync(file,JSON.stringify({...value,project:value.project.toUpperCase()}));
+  assert.deepEqual(texts(c.plan([],main)),['here']);
+ }
 });
