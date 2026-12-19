@@ -143,6 +143,14 @@ test('edits and deletions in settings count at the next check, and a problem is 
  assert.ok(ask({action:'other'}).error);assert.equal(ask({action:'list'}).error,undefined);
  fs.writeFileSync(path.join(dir,'decisions','bad.json'),'{');assert.match(ask({action:'list'}).problem,/bad\.json/);
 });
+test('new words in settings keep the saved option, which can be cleared there',t=>{
+ const dir=folder(t),store=decisions(dir),d=store.save({text:'Do mroe',agent:'a',provider:'Claude',option:'more'},at());
+ const change=patch=>settingsRequest(dir,()=>report(start),{action:'change',id:d.id,patch}).decisions[0];
+ const fixed=change({text:'Do more'});
+ assert.deepEqual([fixed.text,fixed.option,fixed.changedAt],['Do more','more',new Date(start).toISOString()]);
+ assert.equal(change({option:'slow'}).option,'more','the page can only clear it');
+ assert.equal(change({option:null}).option,null);
+});
 const together=(c,...commands)=>Promise.all(commands.map(args=>new Promise(resolve=>
  spawn(process.execPath,[cli,'decision',...args],{env:c.env,windowsHide:true,stdio:'ignore'}).once('exit',resolve))));
 test('changes at the same moment both stay, and a deleted decision never comes back',async t=>{
@@ -228,6 +236,36 @@ test('files that stay refused cost one short wait together',t=>{
  const real=fs.readFileSync;
  t.mock.method(fs,'readFileSync',(file,...rest)=>{if(/[0-9a-f]{8}\.json$/.test(String(file)))throw Object.assign(Error('no'),{code:'EPERM'});return real(file,...rest)});
  const started=performance.now();assert.equal(store.list(at()).damaged.length,30);assert.ok(performance.now()-started<1500);
+});
+test('early resets that cannot be recorded cost one refusal, not one for each file',t=>{
+ const store=decisions(folder(t)),later=start+hour;
+ for(let i=0;i<30;i++)store.save({text:'x',agent:'a',provider:'Claude'},at());
+ const tried=new Set(),mock=t.mock.method(fs,'renameSync',(from,to)=>{tried.add(to);throw Object.assign(Error('no'),{code:'EPERM'})});
+ const reset=report(later,{resetAt:later+7*day}),started=performance.now();
+ assert.deepEqual(active(store,later,reset),[]);assert.ok(performance.now()-started<1500);assert.equal(tried.size,1);
+ mock.mock.restore();
+ // Each check records what fits in its short wait, so a slow computer needs a few.
+ for(let i=0;i<30;i++)active(store,later,reset);
+ assert.deepEqual(active(store,later,{version:1,accounts:[]}),[],'recorded at the next checks');
+});
+test('a writer that lost its lock does not overwrite a newer change',t=>{
+ const dir=folder(t),store=decisions(dir),d=store.save({text:'old',agent:'a'},at()),lock=path.join(dir,'decisions','.lock'),real=fs.writeFileSync;
+ const mock=t.mock.method(fs,'writeFileSync',(file,...rest)=>{real(file,...rest);if(String(file).endsWith('.tmp'))real(lock,'1 another agent')});
+ assert.throws(()=>store.change(d.id,{text:'new'},at()),e=>/another agent/i.test(e.userMessage));mock.mock.restore();
+ assert.equal(store.list().decisions[0].text,'old');assert.equal(fs.readFileSync(lock,'utf8'),'1 another agent');
+});
+test('a folder that cannot be written gives a plain message without its path',t=>{
+ const dir=folder(t),store=decisions(dir),d=store.save({text:'old',agent:'a'},at());
+ for(const name of ['renameSync','unlinkSync']){
+  const real=fs[name],mock=t.mock.method(fs,name,(file,...rest)=>{if(!String(file).endsWith('.json')&&name==='unlinkSync')return real(file,...rest);throw Object.assign(Error('EPERM: '+file),{code:'EPERM'})});
+  assert.throws(()=>name==='renameSync'?store.change(d.id,{text:'new'},at()):store.remove(d.id),e=>/cannot write/.test(e.userMessage)&&!e.message.includes(dir));
+  mock.mock.restore();
+ }
+});
+test('a decision that could not be read again is not written',t=>{
+ const dir=folder(t),store=decisions(dir);
+ assert.throws(()=>store.save({text:'x',agent:'a',ends:'never'},at(start+.5)));
+ assert.deepEqual(fs.readdirSync(path.join(dir,'decisions')),[]);
 });
 test('a write that fails leaves the old decision whole',t=>{
  const dir=folder(t),store=decisions(dir),d=store.save({text:'old',agent:'a'},at());

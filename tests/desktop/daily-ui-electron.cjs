@@ -299,7 +299,7 @@ async function welcome(){
    return {decisions:decided,problem:null};
   }
  });
- let decided=['Do more this week','Always keep two agents'].map((text,i)=>({id:'0000000'+i,text,provider:i?null:'Claude',model:null,ends:i?'never':'reset',endsAt:null,
+ let decided=['Do more this week','Always keep two agents'].map((text,i)=>({id:'0000000'+i,text,provider:i?null:'Claude',model:null,option:i?null:'more',ends:i?'never':'reset',endsAt:null,
   active:true,covers:i?'every provider':'Claude',until:i?'until the user changes it':'until Thu, 3:00 PM',saved:'Mon, 9:00 AM',savedBy:i?'codex':'claude'}));
  const create=async(width,height)=>{
   const ui=makeWindow('setup-preload.cjs',width,height);
@@ -366,11 +366,12 @@ async function welcome(){
  assert.match(await js('document.getElementById("decisions").innerText'),/Do more this week\s+Claude · until Thu, 3:00 PM · saved Mon, 9:00 AM by claude/);
  await js('document.getElementById("decisions").scrollIntoView()');await capture('decisions');
  await click('[aria-label="Edit “Do more this week”"]');
- await type(js,'#decision-text','Do a little more');await edit(js,'#decision-ends','never');
+ assert.equal(await js('document.getElementById("decision-option").selectedOptions[0].text'),'Do more');
+ await type(js,'#decision-text','Do a little more');await edit(js,'#decision-option','');await edit(js,'#decision-ends','never');
  await js('document.getElementById("decisions").scrollIntoView({block:"end"})');await capture('decision-edit');
  await js('document.getElementById("decision-text").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}))');
  await until('!document.getElementById("decision-text")','Saving a decision must close its editor');
- assert.deepEqual(actions.findLast(a=>a[0]==='decisions'&&a[1].action!=='list')[1],{action:'change',id:'00000000',patch:{text:'Do a little more',ends:'never'}});
+ assert.deepEqual(actions.findLast(a=>a[0]==='decisions'&&a[1].action!=='list')[1],{action:'change',id:'00000000',patch:{text:'Do a little more',ends:'never',option:null}});
  await click('[aria-label="Edit “Do a little more”"]');
  await js('document.getElementById("decision-text").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');await pause(60);
  assert.ok(!actions.some(a=>a[0]==='cancel'),'Escape in a decision must not leave settings');

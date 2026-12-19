@@ -74,7 +74,9 @@ function settingsRequest(dir,report,request={}){
   if(request.action==='change'){
    const patch={};
    for(const key of ['text','provider','model','limit','ends'])if(Object.hasOwn(request.patch??{},key))patch[key]=request.patch[key];
-   store.change(request.id,patch,at);
+   // The page shows the option and can clear it, but not choose another.
+   if(request.patch?.option===null)patch.option=null;
+   store.change(request.id,patch,{...at,keepOption:true});
   }else if(request.action==='remove')store.remove(request.id);
   else if(request.action!=='list')throw Error('Unknown action');
  }catch(e){error=e.userMessage||'Pacer couldn’t save that. Please try again.'}

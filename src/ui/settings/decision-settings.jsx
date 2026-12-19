@@ -3,10 +3,13 @@ import React,{useEffect,useState} from 'react';
 // because agents save decisions too while this page is open.
 const ends={reset:'At the next reset',never:'When I change it',date:'After a date'};
 const scopes=['Every provider','Codex','Claude','Claude · Fable','Gemini'];
+// The option an agent saved with the decision (optionIds in decisions.cjs). It affects what Pacer suggests, so it is shown here.
+const options={more:'Do more',keep:'Keep the pace',slow:'Slow down',essential:'Only the most important work',lighter:'Use a lighter model',
+ other:'Use another provider',wait:'Wait',prepare:'Prepare other work',save:'Take it easy'};
 const scopeOf=d=>d.model?'Claude · Fable':d.provider??'Every provider';
 const day=iso=>{const d=new Date(Date.parse(iso)-1);return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 function Editor({decision:d,save,close}){
- const start={text:d.text,scope:scopeOf(d),ends:d.ends,date:d.ends==='date'?day(d.endsAt):''};
+ const start={text:d.text,scope:scopeOf(d),ends:d.ends,date:d.ends==='date'?day(d.endsAt):'',option:d.option??''};
  const [draft,set]=useState(start),change=(key,value)=>set(s=>({...s,[key]:value}));
  const ready=draft.text.trim()&&(draft.ends!=='date'||draft.date);
  function submit(){
@@ -16,6 +19,7 @@ function Editor({decision:d,save,close}){
   if(draft.scope!==start.scope)Object.assign(patch,{model:draft.scope==='Claude · Fable'?'fable':null,limit:null,
    provider:draft.scope==='Every provider'?null:draft.scope==='Claude · Fable'?'Claude':draft.scope});
   if(draft.ends!==start.ends||draft.date!==start.date)patch.ends=draft.ends==='date'?draft.date:draft.ends;
+  if(draft.option!==start.option)patch.option=null;
   if(Object.keys(patch).length)save(patch);else close();
  }
  // Enter and Escape belong to this decision here, not to the whole settings page.
@@ -26,6 +30,7 @@ function Editor({decision:d,save,close}){
  }
  return <div className="decision-editor" onKeyDown={keys}>
   <label className="choice">Decision<input id="decision-text" autoFocus maxLength={200} value={draft.text} onChange={e=>change('text',e.target.value)}/></label>
+  {d.option&&<label className="choice">Saved option<select id="decision-option" value={draft.option} onChange={e=>change('option',e.target.value)}><option value={d.option}>{options[d.option]}</option><option value="">None</option></select></label>}
   <label className="choice">Covers<select id="decision-scope" value={draft.scope} onChange={e=>change('scope',e.target.value)}>{scopes.map(s=><option key={s}>{s}</option>)}</select></label>
   <label className="choice">Ends<select id="decision-ends" value={draft.ends} onChange={e=>change('ends',e.target.value)}>{Object.entries(ends).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
   {draft.ends==='date'&&<label className="choice">Last day<input id="decision-date" type="date" value={draft.date} onChange={e=>change('date',e.target.value)}/></label>}

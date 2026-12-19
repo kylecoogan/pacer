@@ -152,6 +152,21 @@ test('when usage cannot be compared, changed says so and is never empty',t=>{
  c.write(report({state:'signin'}));check(['--provider','Claude'],'good then');
  fs.unlinkSync(file);check(['--provider','Claude'],'good then');check([],'good then');
 });
+test('a large drop in the limit a decision covers is a change, and one unknown at save cannot be compared',t=>{
+ const c=setup(t),now=Date.now(),ask=args=>c.plan(['--provider','Claude',...args]).decisions[0].changed;
+ const cases=[[['--model','fable'],['--model','fable'],'fable',left=>({fable:limit(now,left,70)}),60,51,50,/Fable limit/],
+  [['--provider','Claude','--limit','five-hour'],[],'session',left=>({session:limit(now,left,2)}),60,51,50,/five-hour limit/],
+  [['--provider','Claude','--limit','today'],[],'todayLeft',left=>({todayLeft:left,weekLeft:43}),10,6,5,/budget for today/]];
+ for(const [scope,args,field,usage,then,small,large,words] of cases){
+  c.write(report(usage(then)));const d=c.save(field,...scope);
+  assert.deepEqual(ask(args),[],field);
+  c.write(report(usage(small)));assert.deepEqual(ask(args),[],field+' a little lower');
+  c.write(report(usage(large)));assert.equal(ask(args).length,1,field);assert.match(ask(args)[0],words);
+  c.write(report({[field]:undefined}));c.run(['decision','remove',d.id]);const blind=c.save('blind',...scope,'--ends','never');
+  c.write(report(usage(then)));assert.match(ask(args).join(),/cannot compare usage/,field+' unknown at save');
+  c.run(['decision','remove',blind.id]);
+ }
+});
 test('a decision with an end date tells when the weekly reset has moved',t=>{
  const c=setup(t),end=new Date(Date.now()+6*24*hour);
  c.save('Trip','--provider','Claude','--ends',end.getFullYear()+'-'+String(end.getMonth()+1).padStart(2,'0')+'-'+String(end.getDate()).padStart(2,'0'));

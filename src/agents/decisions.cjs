@@ -106,15 +106,18 @@ function ending(value,d,report,now){
  return {ends:'date',endsAt:at};
 }
 // What the numbers were when the user decided, so a later check can say what has changed since.
-function situation(row){
- return row&&!row.old&&row.weekLeft!==null?{ahead:row.aheadBy,left:row.weekLeft,reset:Date.parse(row.resetAt),
+// covered: what is left of the Fable, five-hour or today's limit that the decision names.
+const amounts={fable:row=>row.fable?.left,'five-hour':row=>row.session?.left,today:row=>row.todayLeft};
+const named=d=>d.model??(amounts[d.limit]?d.limit:null);
+function situation(row,d){
+ return row&&!row.old&&row.weekLeft!==null?{ahead:row.aheadBy,left:row.weekLeft,reset:Date.parse(row.resetAt),covered:amounts[named(d)]?.(row)??null,
   state:[['ready','fast'].includes(row.state)?'open':row.state,...row.reasons.filter(r=>r==='low-five-hour'||r==='low-fable')].join(' ')}:null;
 }
 function situations(d,report,now){
  const rows=plan(report,{provider:d.provider??undefined,model:d.model??undefined},now).providers;
- return Object.fromEntries(rows.filter(r=>!d.provider||r.name===d.provider).map(r=>[r.name,situation(r)]).filter(e=>e[1]));
+ return Object.fromEntries(rows.filter(r=>!d.provider||r.name===d.provider).map(r=>[r.name,situation(r,d)]).filter(e=>e[1]));
 }
-const good=s=>s&&typeof s==='object'&&['ahead','left','reset'].every(k=>s[k]===null||Number.isFinite(s[k]))&&typeof s.state==='string'&&s.state.length<80;
+const good=s=>s&&typeof s==='object'&&['ahead','left','reset','covered'].every(k=>s[k]===null||Number.isFinite(s[k]))&&typeof s.state==='string'&&s.state.length<80;
 function scope(input){
  const provider=choose(input.provider,names,'Choose Codex, Claude or Gemini.'),model=choose(input.model,['fable'],'The only model with its own limit is fable.');
  const limit=choose(input.limit,limits,'Choose --limit week, five-hour or today.');
@@ -140,6 +143,7 @@ function patient(work,until=patience()){
 const lockWait=5000,lockAge=30000;
 // One writer at a time. The lock file holds the writer's process id and a random mark. It is taken over when that
 // process is gone or the file is 30 seconds old, so a crash cannot block saving for long. Reading needs no lock.
+// work gets a check that throws when another writer has taken the lock over, for just before it replaces a file.
 function locked(folder,work,wait=lockWait){
  const lock=path.join(folder,'.lock'),mine=process.pid+' '+randomUUID(),until=performance.now()+wait;
  const look=()=>{try{return {text:fs.readFileSync(lock,'utf8'),age:Math.abs(Date.now()-fs.statSync(lock).mtimeMs)}}catch{return null}};
@@ -164,12 +168,22 @@ function locked(folder,work,wait=lockWait){
   }
   if(performance.now()>until)fail('Another agent is saving a decision. Try again in a minute.');
  }
- try{return work()}finally{if(look()?.text===mine)try{patient(()=>fs.unlinkSync(lock))}catch{}}
+ const still=()=>{
+  let held=null;
+  try{held=fs.readFileSync(lock,'utf8')}catch(error){if(error.code!=='ENOENT')throw error}
+  if(held!==mine)fail('Another agent changed the decisions in the meantime. Try again.');
+ };
+ try{return work(still)}finally{if(look()?.text===mine)try{patient(()=>fs.unlinkSync(lock))}catch{}}
 }
 function decisions(dir){
  const folder=path.join(dir,'decisions'),fileOf=id=>path.join(folder,id+'.json');
  // files() refuses a decisions folder that leads somewhere else, so nothing outside .pacer is changed.
- const alone=work=>{fs.mkdirSync(folder,{recursive:true,mode:0o700});files();return locked(folder,work)};
+ const alone=work=>{
+  try{fs.mkdirSync(folder,{recursive:true,mode:0o700});files();return locked(folder,work)}catch(error){
+   if(busy(error)||error.code==='EROFS')fail('Pacer cannot write in the decisions folder in .pacer. Check its permissions, or try again in a minute.');
+   throw error;
+  }
+ };
  function files(){
   try{
    if(!fs.lstatSync(folder).isDirectory())fail('The decisions folder in .pacer is not a normal folder.');
@@ -188,36 +202,41 @@ function decisions(dir){
   try{all=files()}catch{damaged.push('decisions')}
   for(const name of all)try{found.push(read(name,until))}catch(error){if(error.code!=='ENOENT')damaged.push(clean(name).slice(0,80))}
   found.sort((a,b)=>b.changedAt-a.changedAt||(a.id<b.id?-1:1));
+  // Recording early resets shares one short wait too, and stops at the first refusal. The next check records the rest.
+  const recording=patience();
+  let record=true;
   return {decisions:found.map(d=>{
    const active=!ended(d,report,now),end=active?waits(d)?nextReset(d,report,now):null:d.ends==='reset'&&!(d.endsAt<=now&&d.endsAt)?now:null;
-   if(end)remember(d,end);
+   if(end&&record)record=remember(d,end,recording)&&performance.now()<recording;
    return {...d,active};
   }),damaged};
  }
  // Keeps an end that only this reading shows, such as an early reset, for a later check without one. When it cannot be
- // written at once, the next check tries again.
- function remember(d,endsAt){
+ // written at once, it says so and the next check tries again.
+ function remember(d,endsAt,until){
   try{
-   locked(folder,()=>{const now=read(d.id+'.json');if(now.from===d.from&&now.ends===d.ends&&now.endsAt===d.endsAt)write({...now,endsAt})},0);
-  }catch{}
+   locked(folder,still=>{const now=read(d.id+'.json',until);if(now.from===d.from&&now.ends===d.ends&&now.endsAt===d.endsAt)write({...now,endsAt},still,until)},0);
+   return true;
+  }catch{return false}
  }
- function write(value){
+ function write(value,still,until){
   // What reading checks is checked here first, so a decision that was saved can always be read.
   const d=check(JSON.parse(JSON.stringify(value)),value.id),body=JSON.stringify(d,null,1)+'\n',tmp=path.join(folder,d.id+'.'+randomUUID()+'.tmp');
   if(Buffer.byteLength(body)>maxBytes)fail('This decision is too long to save.');
   try{
    fs.writeFileSync(tmp,body,{flag:'wx',mode:0o600});
-   patient(()=>fs.renameSync(tmp,fileOf(d.id)));
+   patient(()=>{still();fs.renameSync(tmp,fileOf(d.id))},until);
   }finally{try{fs.unlinkSync(tmp)}catch{}}
   return d;
  }
- function build(old,input,{report=null,now=Date.now()}){
+ function build(old,input,{report=null,now=Date.now(),keepOption=false}){
   const pick=key=>input[key]===undefined?old?.[key]??null:input[key];
   // Naming a provider, model or limit replaces all three, so a change cannot leave half of the earlier scope.
   const rescoped=['provider','model','limit'].some(k=>input[k]!==undefined);
   const covers=scope(rescoped||!old?input:old),project=input.project?projectFor(input.project):pick('project'),words=text(pick('text'));
-  // New words can mean another option, so the earlier one goes unless it is named again.
-  const option=old&&words!==old.text&&input.option===undefined?null:pick('option');
+  // New words can mean another option, so the earlier one goes unless it is named again. The settings page shows the
+  // option next to the words, so there it stays until the user clears it.
+  const option=!keepOption&&old&&words!==old.text&&input.option===undefined?null:pick('option');
   const d={version:1,id:old?.id??randomBytes(4).toString('hex'),text:words,agent:agent(pick('agent')),...covers,
    project,option:choose(option,optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
    savedAt:old?.savedAt??now};
@@ -235,16 +254,16 @@ function decisions(dir){
   known(id);
   try{return read(id+'.json')}catch(error){fail(error.code==='ENOENT'?'There is no saved decision '+id+'.':'The saved decision '+id+' is damaged. Remove it and save it again.')}
  }
- function save(input,at={}){
+ function save(input,at,still){
   const now=at.now??Date.now(),d=build(null,input,{...at,now});
   // Decisions that ended a month ago go, so the folder stays small.
   for(const old of list({report:at.report,now}).decisions)
    if(!old.active&&now-(old.endsAt??old.from+2*windowOf(old))>keepEnded)try{fs.unlinkSync(fileOf(old.id))}catch{}
   if(files().length>=maxFiles)fail('There are already '+maxFiles+' saved decisions. Ask the user which to remove.');
-  return write(d);
+  return write(d,still);
  }
- return {list,save:(input,at)=>alone(()=>save(input,at)),
-  change:(id,input,at={})=>alone(()=>write(build(get(id),input,at))),
+ return {list,save:(input,at={})=>alone(still=>save(input,at,still)),
+  change:(id,input,at={})=>alone(still=>write(build(get(id),input,at),still)),
   remove:id=>{known(id);alone(()=>drop(id))}};
  function drop(id){
    try{patient(()=>fs.unlinkSync(fileOf(id)))}catch(error){if(error.code==='ENOENT')fail('There is no saved decision '+id+'.');throw error}
@@ -255,15 +274,19 @@ const states={open:'open for work',spent:'today’s budget used up',limited:'a l
 const inWords=state=>state.split(' ').map(s=>states[s]??s).join(', ');
 const pace=n=>n===0?'on plan':Number(Math.abs(n).toFixed(1))+' points '+(n>0?'ahead of':'behind')+' plan';
 const unknown='Pacer cannot compare usage with when this was decided';
+const coveredNames={fable:'the Fable limit','five-hour':'the five-hour limit',today:'the budget for today'};
 // What is different since the user decided, in words. Agents follow a decision without asking when this is empty, so
 // it is empty only when both readings are known and nothing important is different. A general preference is meant
 // to outlast a reset, so a new week is no change for it.
 function changes(d,row){
- const then=d.seen[row?.name],now=situation(row);
- if(!then||!now||then.ahead===null||now.ahead===null||d.limit==='five-hour'&&!row.session||d.limit==='today'&&row.todayLeft===null)return [unknown];
+ const then=d.seen[row?.name],now=situation(row,d),limit=named(d);
+ if(!then||!now||then.ahead===null||now.ahead===null||limit&&(then.covered===null||now.covered===null))return [unknown];
  const found=[];
  if(then.state!==now.state)found.push('then '+inWords(then.state)+', now '+inWords(now.state));
  if(Math.abs(now.ahead-then.ahead)>=10)found.push('then '+pace(then.ahead)+', now '+pace(now.ahead));
+ // 10 points as for the week. A whole day's budget is often not much more than that, so for today it is half of what was left.
+ if(limit&&then.covered>0&&then.covered-now.covered>=(limit==='today'?then.covered/2:10))
+  found.push(coveredNames[limit]+' had '+then.covered+'% left, now '+now.covered+'%');
  if(d.ends!=='never'&&Math.abs(now.reset-then.reset)>hour)found.push('the weekly reset has moved');
  return found;
 }
