@@ -142,3 +142,47 @@ test('edits and deletions in settings count at the next check, and a problem is 
  assert.ok(ask({action:'other'}).error);assert.equal(ask({action:'list'}).error,undefined);
  fs.writeFileSync(path.join(dir,'decisions','bad.json'),'{');assert.match(ask({action:'list'}).problem,/bad\.json/);
 });
+const together=(c,...commands)=>Promise.all(commands.map(args=>new Promise(resolve=>
+ spawn(process.execPath,[cli,'decision',...args],{env:c.env,windowsHide:true,stdio:'ignore'}).once('exit',resolve))));
+test('changes at the same moment both stay, and a deleted decision never comes back',async t=>{
+ const c=command(t),store=decisions(path.join(c.home,'.pacer'));
+ for(let i=0;i<6;i++){
+  const d=store.save({text:'first',agent:'a'},at()),gone=store.save({text:'gone',agent:'a'},at());
+  const codes=await together(c,['change',d.id,'--text','second','--agent','b'],['change',d.id,'--ends','never','--agent','b'],['change',gone.id,'--text','back','--agent','b'],['remove',gone.id]);
+  assert.deepEqual([codes[0],codes[1],codes[3]],[0,0,0]);
+  const left=store.list().decisions;
+  assert.deepEqual(left.map(x=>[x.id,x.text,x.ends]),[[d.id,'second','never']]);
+  store.remove(d.id);
+ }
+});
+test('a lock left by a crashed agent stops nobody, and one in use never stops pacer plan',async t=>{
+ const c=command(t),dir=path.join(c.home,'.pacer'),store=decisions(dir),lock=path.join(dir,'decisions','.lock');
+ const dead=spawnSync(process.execPath,['-e','']).pid,old=new Date(Date.now()-60000);
+ store.save({text:'one',agent:'a'},at());
+ fs.writeFileSync(lock,dead+' left');store.save({text:'two',agent:'a'},at());
+ for(const content of ['',process.pid+' left']){fs.writeFileSync(lock,content);fs.utimesSync(lock,old,old);store.save({text:'old',agent:'a'},at())}
+ fs.writeFileSync(lock,dead+' left');
+ assert.deepEqual(await together(c,...Array.from({length:8},(_,i)=>['save','after '+i,'--agent','a'])),Array(8).fill(0));
+ assert.equal(store.list(at()).decisions.length,12);assert.ok(fs.readdirSync(path.dirname(lock)).every(f=>f.endsWith('.json')));
+ fs.writeFileSync(lock,process.pid+' working');
+ const started=Date.now();assert.equal(JSON.parse(c.run(['plan','--no-wait','--json'])).decisions.length,3);assert.ok(Date.now()-started<3000);
+ assert.throws(()=>store.remove(store.list().decisions[0].id),e=>/another agent/i.test(e.userMessage));
+ assert.equal(fs.readFileSync(lock,'utf8'),process.pid+' working','a lock in use is not taken');
+});
+test('whatever is saved can be read again, also in a folder with an unusual name',t=>{
+ const c=command(t),names=['👨\u200d👩\u200d👧 family','soft\u00adhyphen','right\u200fto left'];
+ for(const name of names){
+  const folder=path.join(c.home,name);fs.mkdirSync(folder);
+  const said=c.run(['decision','save','here','--agent','a','--project',folder]);
+  assert.ok(!/[\u200d\u00ad\u200f]/.test(said),'shown without hidden characters');
+  for(const json of [[],['--json']]){
+   const r=spawnSync(process.execPath,[cli,'plan','--no-wait','--provider','Codex',...json],{cwd:folder,encoding:'utf8',env:c.env});
+   assert.match(r.stdout,/here/);assert.ok(!/damaged and/.test(r.stdout)&&!/[\u200d\u00ad\u200f]/.test(r.stdout));
+  }
+ }
+ const bad='x\n\u001b[31m\u009b31m';
+ assert.ok(!/[\u001b\u009b]/.test(c.run(['decision','save','x','--agent','a','--project',bad],2)),'a folder that does not exist is refused');
+ assert.throws(()=>decisions(path.join(c.home,'.pacer')).save({text:'x',agent:'a',project:path.join(c.home,'y'.repeat(5000))},at()),e=>!!e.userMessage);
+ const {covers,view}=require('../../build/app/agents/decision-command.cjs'),d=decisions(folder(t)).save({text:'x',agent:'a',project:c.home},at());
+ assert.ok(!/[\u001b\u009b\n]/.test(covers({...d,project:bad})+JSON.stringify(view({...d,project:bad}))));
+});

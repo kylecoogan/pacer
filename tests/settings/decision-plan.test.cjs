@@ -104,3 +104,48 @@ test('the prompt hook suggests the same option as pacer plan',t=>{
  c.save('Keep the pace','--provider','Claude','--option','keep');
  assert.match(c.run(['hook','--host','claude']),/the user decided on .*Keep the pace/);
 });
+test('a decision for one provider never sets aside a general one when the answer is for another',t=>{
+ const mixed=report();Object.assign(mixed.accounts[1],{weekLeft:20,delta:40});
+ const c=setup(t,mixed);
+ c.save('Always take it slow','--ends','never','--option','slow');c.save('More on Claude','--provider','Claude','--option','more');
+ for(const args of [[],['--available','Codex,Claude']]){
+  const answer=c.plan(args);
+  assert.equal(answer.provider,'Codex');
+  assert.deepEqual([texts(answer),answer.moreDecisions,answer.suggestion.option],[['More on Claude','Always take it slow'],0,'slow']);
+ }
+ assert.deepEqual(texts(c.plan(['--provider','Claude'])),['More on Claude']);
+});
+test('a decision for one limit sets aside only decisions for that limit, and different limits stand side by side',t=>{
+ const c=setup(t);
+ c.save('week','--provider','Claude','--limit','week','--option','more');c.save('five','--provider','Claude','--limit','five-hour','--option','wait');
+ assert.deepEqual(texts(c.plan(['--provider','Claude'])),['five','week']);
+ c.save('five again','--provider','Claude','--limit','five-hour','--option','keep');
+ assert.deepEqual(texts(c.plan(['--provider','Claude'])),['five again','week']);
+ c.save('all of Claude','--provider','Claude','--option','slow');
+ assert.deepEqual(texts(c.plan(['--provider','Claude'])),['all of Claude']);
+ c.save('today','--provider','Claude','--limit','today','--option','more');
+ c.save('fable','--model','fable','--option','keep');
+ assert.deepEqual(texts(c.plan(['--model','fable'])),['fable','today'],'Fable has its own limit');
+ assert.deepEqual(texts(c.plan(['--provider','Claude'])),['today','all of Claude'],'a narrow limit leaves the rest of the general decision');
+});
+test('the decisions for the answer are shown before newer ones for other providers',t=>{
+ const mixed=report();Object.assign(mixed.accounts[1],{weekLeft:20,delta:40});
+ const c=setup(t,mixed);
+ c.save('for Codex','--provider','Codex');for(let i=0;i<4;i++)c.save('Claude '+i,'--provider','Claude');
+ const answer=c.plan([]);
+ assert.equal(answer.provider,'Codex');assert.ok(texts(answer).includes('for Codex'));assert.deepEqual([answer.decisions.length,answer.moreDecisions],[3,2]);
+});
+test('when usage cannot be compared, changed says so and is never empty',t=>{
+ const c=setup(t),file=path.join(c.home,'.pacer','agent-status.local.json'),unknown=/cannot compare usage/;
+ const check=(args,text)=>{const d=c.plan(args).decisions.find(d=>d.text===text);assert.equal(d.changed.length,1,text);assert.match(d.changed[0],unknown)};
+ fs.unlinkSync(file);c.save('no reading then','--provider','Claude','--option','more','--ends','never');
+ check(['--provider','Claude'],'no reading then');
+ c.write(report());check(['--provider','Claude'],'no reading then');
+ c.save('good then','--provider','Claude','--ends','never');c.save('five','--provider','Claude','--limit','five-hour');
+ assert.deepEqual(c.plan(['--provider','Claude']).decisions.map(d=>d.changed.length),[0,0,1]);
+ c.write(report({session:undefined}));check(['--provider','Claude'],'five');
+ c.write(report({observedAt:Date.now()-5*hour}));check(['--provider','Claude'],'good then');
+ c.write({...report(),accounts:report().accounts.slice(0,1)});check(['--provider','Claude'],'good then');
+ c.write(report({state:'signin'}));check(['--provider','Claude'],'good then');
+ fs.unlinkSync(file);check(['--provider','Claude'],'good then');check([],'good then');
+});

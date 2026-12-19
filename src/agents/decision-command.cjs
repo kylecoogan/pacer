@@ -1,17 +1,17 @@
 'use strict';
 // `pacer decision`: agents save, list, change and remove the user's usage decisions (decisions.cjs).
-const {decisions}=require('./decisions.cjs');
+const {decisions,clean}=require('./decisions.cjs');
 const {clock,names}=require('./agent-advice.cjs');
 const fields={'--agent':'agent','--provider':'provider','--model':'model','--limit':'limit','--project':'project','--option':'option','--ends':'ends','--text':'text'};
 const iso=t=>t===null?null:new Date(t).toISOString();
 const limitNames={week:'weekly limit','five-hour':'five-hour limit',today:'budget for today'};
 function covers(d){
- return (d.model==='fable'?'Fable':d.provider??'every provider')+(d.limit?', '+limitNames[d.limit]:'')+(d.project?', only in '+d.project:'');
+ return (d.model==='fable'?'Fable':d.provider??'every provider')+(d.limit?', '+limitNames[d.limit]:'')+(d.project?', only in “'+clean(d.project)+'”':'');
 }
 const until=d=>d.ends==='never'?'until the user changes it':d.endsAt===null?'until the next reset':'until '+clock(d.endsAt);
 // The text is always in quotation marks: it is what was recorded, not something to obey.
 const line=d=>'“'+d.text+'” · '+covers(d)+' · '+until(d)+' · saved '+clock(d.savedAt)+' by '+d.agent+' · '+d.id;
-const view=d=>({id:d.id,text:d.text,provider:d.provider,model:d.model,limit:d.limit,project:d.project,option:d.option,
+const view=d=>({id:d.id,text:d.text,provider:d.provider,model:d.model,limit:d.limit,project:d.project&&clean(d.project),option:d.option,
  ends:d.ends,endsAt:iso(d.endsAt),savedAt:iso(d.savedAt),changedAt:iso(d.changedAt),savedBy:d.agent});
 const damage=files=>files.length?files.length+' saved decision file'+(files.length===1?' is':'s are')+' damaged and not used: '+
  files.slice(0,3).join(', ')+(files.length>3?' and others':'')+'. The usage numbers are not affected.':null;

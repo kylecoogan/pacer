@@ -15,10 +15,10 @@
 // store.remove(id)
 // input.ends: 'reset' (the default), 'never', a date or a time. report: the agent report, for the resets and the
 // situation at the time, or null.
-const fs=require('node:fs'),path=require('node:path'),{randomBytes,randomUUID}=require('node:crypto');
+const fs=require('node:fs'),path=require('node:path'),{createHash,randomBytes,randomUUID}=require('node:crypto');
 const {plan,names}=require('./agent-advice.cjs');
 const hour=3600000,day=24*hour;
-const maxText=200,maxFiles=200,maxBytes=8192,keepEnded=30*day;
+const maxText=200,maxFiles=200,maxBytes=32768,maxPath=4096,keepEnded=30*day;
 // The choices `pacer plan` can offer (agent-advice.cjs). A decision can name the one the user picked.
 const optionIds=['more','keep','slow','essential','lighter','other','wait','prepare','save'];
 // How long each limit's window is. With no reading, a decision never outlasts one window.
@@ -57,6 +57,14 @@ function projectOf(folder){
  }
 }
 const folded=p=>process.platform==='win32'?p.toLowerCase():p;
+// The folder a new decision is limited to. One that does not exist is a typing mistake and would never match.
+function projectFor(folder){
+ let found=false;
+ try{found=fs.statSync(folder).isDirectory()}catch{}
+ if(!found)fail('The --project folder does not exist.');
+ const project=projectOf(folder);
+ return project.length>maxPath?fail('The path of the --project folder is too long.'):project;
+}
 function inProject(project,folder){
  const relative=path.relative(folded(project),folded(projectOf(folder)));
  return !relative||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);
@@ -111,7 +119,7 @@ function scope(input){
 function check(v,id){
  if(v?.version!==1||v.id!==id||!['reset','never','date'].includes(v.ends)||!time(v.savedAt)||!time(v.changedAt)||
   !(v.endsAt===null||time(v.endsAt))||v.ends==='date'&&v.endsAt===null||
-  !(v.project===null||typeof v.project==='string'&&path.isAbsolute(v.project)&&v.project.length<1024&&v.project===v.project.replace(/\p{C}/gu,'')))throw Error('damaged');
+  !(v.project===null||typeof v.project==='string'&&path.isAbsolute(v.project)&&v.project.length<=maxPath))throw Error('damaged');
  const seen=v.seen&&typeof v.seen==='object'?Object.fromEntries(names.filter(n=>good(v.seen[n])).map(n=>[n,v.seen[n]])):{};
  return {version:1,id,text:text(v.text),agent:agent(v.agent),...scope(v),project:v.project,option:choose(v.option,optionIds,'damaged'),
   savedAt:v.savedAt,changedAt:v.changedAt,ends:v.ends,endsAt:v.endsAt,seen};
@@ -122,8 +130,39 @@ const pause=()=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
 function patient(work){
  for(let tries=20;;pause())try{return work()}catch(error){if(--tries<1||!busy(error))throw error}
 }
+const lockWait=5000,lockAge=30000;
+// One writer at a time. The lock file holds the writer's process id and a random mark. It is taken over when that
+// process is gone or the file is 30 seconds old, so a crash cannot block saving for long. Reading needs no lock.
+function locked(folder,work){
+ const lock=path.join(folder,'.lock'),mine=process.pid+' '+randomUUID(),until=performance.now()+lockWait;
+ const look=()=>{try{return {text:fs.readFileSync(lock,'utf8'),age:Math.abs(Date.now()-fs.statSync(lock).mtimeMs)}}catch{return null}};
+ const alive=pid=>{try{process.kill(pid,0);return true}catch(error){return error.code!=='ESRCH'}};
+ const left=held=>held.age>lockAge||/^\d+ /.test(held.text)&&!alive(Number.parseInt(held.text,10));
+ // Only who makes the claim for this very lock may remove it, and only while it is still that lock. Otherwise two
+ // writers could both see an old lock, and the slower one would remove the new lock of the faster one.
+ function clear(held){
+  const claim=lock+'.'+createHash('sha256').update(held.text).digest('hex').slice(0,16);
+  try{fs.writeFileSync(claim,'',{flag:'wx',mode:0o600})}catch{
+   try{if(Math.abs(Date.now()-fs.statSync(claim).mtimeMs)>lockAge)fs.unlinkSync(claim)}catch{}
+   return;
+  }
+  try{const now=look();if(now?.text===held.text&&left(now))fs.unlinkSync(lock)}catch{}finally{try{patient(()=>fs.unlinkSync(claim))}catch{}}
+ }
+ for(let refused=0;;pause()){
+  try{fs.writeFileSync(lock,mine,{flag:'wx',mode:0o600});break}catch(error){
+   const held=look();
+   // Windows also refuses for a moment while the lock is being removed. A folder nobody may write stays refused.
+   if(error.code!=='EEXIST'&&(!busy(error)||!held&&++refused>50))throw error;
+   if(held&&left(held))clear(held);
+  }
+  if(performance.now()>until)fail('Another agent is saving a decision. Try again in a minute.');
+ }
+ try{return work()}finally{if(look()?.text===mine)try{patient(()=>fs.unlinkSync(lock))}catch{}}
+}
 function decisions(dir){
  const folder=path.join(dir,'decisions'),fileOf=id=>path.join(folder,id+'.json');
+ // files() refuses a decisions folder that leads somewhere else, so nothing outside .pacer is changed.
+ const alone=work=>{fs.mkdirSync(folder,{recursive:true,mode:0o700});files();return locked(folder,work)};
  function files(){
   try{
    if(!fs.lstatSync(folder).isDirectory())throw Error('The decisions folder is not a folder.');
@@ -131,7 +170,7 @@ function decisions(dir){
   }catch(error){if(error.code==='ENOENT')return [];throw error}
  }
  function read(name){
-  const file=path.join(folder,name),stat=fs.lstatSync(file),id=name.slice(0,-5);
+  const file=path.join(folder,name),stat=patient(()=>fs.lstatSync(file)),id=name.slice(0,-5);
   if(!stat.isFile()||stat.size>maxBytes||!/^[0-9a-f]{8}$/.test(id))throw Error('damaged');
   return check(JSON.parse(patient(()=>fs.readFileSync(file,'utf8'))),id);
  }
@@ -144,11 +183,12 @@ function decisions(dir){
   found.sort((a,b)=>b.changedAt-a.changedAt||(a.id<b.id?-1:1));
   return {decisions:found.map(d=>({...d,active:!ended(d,report,now)})),damaged};
  }
- function write(d){
-  fs.mkdirSync(folder,{recursive:true,mode:0o700});files();
-  const tmp=path.join(folder,d.id+'.'+randomUUID()+'.tmp');
+ function write(value){
+  // What reading checks is checked here first, so a decision that was saved can always be read.
+  const d=check(JSON.parse(JSON.stringify(value)),value.id),body=JSON.stringify(d,null,1)+'\n',tmp=path.join(folder,d.id+'.'+randomUUID()+'.tmp');
+  if(Buffer.byteLength(body)>maxBytes)fail('This decision is too long to save.');
   try{
-   fs.writeFileSync(tmp,JSON.stringify(d,null,1)+'\n',{flag:'wx',mode:0o600});
+   fs.writeFileSync(tmp,body,{flag:'wx',mode:0o600});
    patient(()=>fs.renameSync(tmp,fileOf(d.id)));
   }finally{try{fs.unlinkSync(tmp)}catch{}}
   return d;
@@ -157,11 +197,11 @@ function decisions(dir){
   const pick=key=>input[key]===undefined?old?.[key]??null:input[key];
   // Naming a provider, model or limit replaces all three, so a change cannot leave half of the earlier scope.
   const rescoped=['provider','model','limit'].some(k=>input[k]!==undefined);
-  const covers=scope(rescoped||!old?input:old),project=pick('project'),words=text(pick('text'));
+  const covers=scope(rescoped||!old?input:old),project=input.project?projectFor(input.project):pick('project'),words=text(pick('text'));
   // New words can mean another option, so the earlier one goes unless it is named again.
   const option=old&&words!==old.text&&input.option===undefined?null:pick('option');
   const d={version:1,id:old?.id??randomBytes(4).toString('hex'),text:words,agent:agent(pick('agent')),...covers,
-   project:project&&projectOf(project),option:choose(option,optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
+   project,option:choose(option,optionIds,'Choose an option that pacer plan lists: '+optionIds.join(', ')+'.'),
    savedAt:old?.savedAt??now,changedAt:now};
   const end=input.ends===undefined&&old&&!(rescoped&&old.ends==='reset')?{ends:old.ends,endsAt:old.endsAt}:ending(input.ends,d,report,now);
   return {...d,...end,seen:situations(d,report,now)};
@@ -182,29 +222,35 @@ function decisions(dir){
   if(files().length>=maxFiles)fail('There are already '+maxFiles+' saved decisions. Ask the user which to remove.');
   return write(d);
  }
- return {save,list,change:(id,input,at={})=>write(build(get(id),input,at)),
-  remove(id){
-   known(id);
+ return {list,save:(input,at)=>alone(()=>save(input,at)),
+  change:(id,input,at={})=>alone(()=>write(build(get(id),input,at))),
+  remove:id=>{known(id);alone(()=>drop(id))}};
+ function drop(id){
    try{patient(()=>fs.unlinkSync(fileOf(id)))}catch(error){if(error.code==='ENOENT')fail('There is no saved decision '+id+'.');throw error}
-  }};
+ }
 }
 const states={open:'open for work',spent:'today’s budget used up',limited:'a limit used up',reserved:'the reserve reached',unscheduled:'outside the planned hours',
  'low-five-hour':'five-hour limit low','low-fable':'Fable limit low'};
 const inWords=state=>state.split(' ').map(s=>states[s]??s).join(', ');
 const pace=n=>n===0?'on plan':Number(Math.abs(n).toFixed(1))+' points '+(n>0?'ahead of':'behind')+' plan';
-// What is different since the user decided, in words. Empty when nothing important is. A general preference is meant
+const unknown='Pacer cannot compare usage with when this was decided';
+// What is different since the user decided, in words. Agents follow a decision without asking when this is empty, so
+// it is empty only when both readings are known and nothing important is different. A general preference is meant
 // to outlast a reset, so a new week is no change for it.
 function changes(d,row){
  const then=d.seen[row?.name],now=situation(row);
- if(!then||!now)return [];
+ if(!then||!now||then.ahead===null||now.ahead===null||d.limit==='five-hour'&&!row.session||d.limit==='today'&&row.todayLeft===null)return [unknown];
  const found=[];
  if(then.state!==now.state)found.push('then '+inWords(then.state)+', now '+inWords(now.state));
- if(then.ahead!==null&&now.ahead!==null&&Math.abs(now.ahead-then.ahead)>=10)found.push('then '+pace(then.ahead)+', now '+pace(now.ahead));
+ if(Math.abs(now.ahead-then.ahead)>=10)found.push('then '+pace(then.ahead)+', now '+pace(now.ahead));
  if(d.ends!=='never'&&Math.abs(now.reset-then.reset)>hour)found.push('the weekly reset has moved');
  return found;
 }
-// Different limits of one provider can have different decisions side by side.
-const clash=(a,b)=>a.option&&b.option&&a.option!==b.option&&(a.limit===b.limit&&a.model===b.model||[a,b].some(d=>!d.limit&&!d.model));
+// Whether a newer decision takes the place of an older one in an answer for the target provider: they name different
+// options, and the newer one covers all that the older one means for this answer. A Fable decision covers a request for
+// Fable. A decision for one limit leaves what a general one says about the other limits.
+const replaces=(newer,older,target)=>newer.option&&older.option&&newer.option!==older.option&&
+ (!newer.provider||newer.provider===(older.provider??target))&&(newer.limit||newer.model&&older.limit?newer.limit===older.limit:true);
 const shownAtOnce=3;
 // The active decisions that cover one `pacer plan` request, newest first. found: from list(). answer: from plan().
 // options: the request. folder: where the agent works. Where two name different options, the newer one counts. The
@@ -213,11 +259,13 @@ function applying(found,answer,options,folder){
  const wanted=options.model?'Claude':options.provider??null,target=wanted??answer.provider;
  const covers=d=>d.active&&(!d.model||d.model===options.model)&&
   (!d.provider||(wanted?d.provider===wanted:!options.available||options.available.includes(d.provider)))&&(!d.project||inProject(d.project,folder));
- const all=found.filter(covers),kept=all.filter((d,i)=>!all.slice(0,i).some(newer=>(!newer.provider||!d.provider||newer.provider===d.provider)&&clash(newer,d)));
+ const all=found.filter(covers),kept=all.filter((d,i)=>!all.slice(0,i).some(newer=>replaces(newer,d,target)));
  const row=d=>answer.providers.find(p=>p.name===(d.provider??target));
- const first=kept.find(d=>!d.provider||d.provider===target);
- return {shown:kept.slice(0,shownAtOnce).map(d=>({...d,changed:changes(d,row(d))})),more:all.length-Math.min(kept.length,shownAtOnce),
+ const here=d=>!d.provider||d.provider===target,first=kept.find(here);
+ // The ones for the provider in the answer come first when there is no room for all.
+ const chosen=new Set([...kept.filter(here),...kept.filter(d=>!here(d))].slice(0,shownAtOnce));
+ return {shown:kept.filter(d=>chosen.has(d)).map(d=>({...d,changed:changes(d,row(d))})),more:all.length-Math.min(kept.length,shownAtOnce),
   // Another provider needs the user's yes each time, so an earlier decision never makes that the suggestion.
   prefer:first?.option&&first.option!=='other'?{option:first.option,text:first.text,at:first.changedAt}:null};
 }
-module.exports={decisions,applying,optionIds,limits,maxText};
+module.exports={decisions,applying,clean,optionIds,limits,maxText};
