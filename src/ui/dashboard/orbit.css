@@ -612,3 +612,7 @@
  .shell .workspace .plan-line .meter-caption{flex:1}
  .shell .workspace .daily-plan h2{margin-bottom:1px}
 }
+/* A small window scrolls, so keep its chart tall enough to read instead of squeezing it. */
+@media(max-width:859px){
+ .windowed .workspace .graph{min-height:140px}
+}

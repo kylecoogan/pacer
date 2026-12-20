@@ -1,6 +1,6 @@
 import React,{useState,useMemo,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Sun,Moon,Monitor,Settings2,Info,Smartphone,Minimize2,RefreshCw,Bot,PlayCircle,Check,TriangleAlert} from 'lucide-react';
+import {Sun,Moon,Monitor,Settings2,Info,Smartphone,Minimize2,Maximize,AppWindow,RefreshCw,Bot,PlayCircle,Check,TriangleAlert} from 'lucide-react';
 import {ScreenGuard,Brand,Modal,Name,IconButton} from '../shared/shared.jsx';
 import {InlineSettings} from './inline-settings.jsx';
 import {AccountCard,DailyPlan,BankedResets,paceNote} from './accounts.jsx';
@@ -81,7 +81,7 @@ function Refresh({state,accounts,time}){
 }
 function Toolbar({state,now,open,settings}){
  const dark=state.fullscreen?.theme!=='light';
- const zone=state.schedule?.timezone;
+ const windowed=state.fullscreen?.mode==='window',zone=state.schedule?.timezone;
  return <header className="toolbar">
   <Brand/><time>{stamp(now,zone,{weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})}</time>
   {state.fullscreen?.peeking?<span className="peek-note">Release your shortcut to return</span>:<nav aria-label="Dashboard controls">
@@ -92,6 +92,7 @@ function Toolbar({state,now,open,settings}){
    <IconButton label="Choose display" icon={Monitor} onClick={()=>action('fullscreen-display-menu')}/>
    <IconButton label={dark?'Light mode':'Dark mode'} icon={dark?Sun:Moon} onClick={()=>action('fullscreen-theme')}/>
    <button type="button" className="nav-text" aria-label="Settings" onClick={()=>settings('usage')}><Settings2/><span>Settings</span></button>
+   <button type="button" className="nav-text" id="switch-view" aria-label={windowed?'Switch to fullscreen':'Switch to window'} title={windowed?'Show the dashboard in fullscreen':'Show the dashboard in a window'} onClick={()=>action(windowed?'fullscreen':'window')}>{windowed?<Maximize/>:<AppWindow/>}<span>{windowed?'Fullscreen':'Window'}</span></button>
    <button type="button" className="primary" aria-label="Switch to compact strip" onClick={()=>action('exit-fullscreen')}><Minimize2/>Strip <kbd>Esc</kbd></button>
   </nav>}
  </header>;
@@ -104,7 +105,7 @@ function topicOf(el){
 function Dashboard({state}){
  const [now,tick]=useState(Date.now),[selected,open]=useState(null);
  const zone=state.schedule?.timezone;
- const dark=state.fullscreen?.theme!=='light';
+ const dark=state.fullscreen?.theme!=='light',windowed=state.fullscreen?.mode==='window';
  React.useLayoutEffect(()=>{document.documentElement.dataset.theme=dark?'dark':'light'},[dark]);
  useEffect(()=>{
   const resume=()=>tick(Date.now());document.addEventListener('visibilitychange',resume);
@@ -142,14 +143,14 @@ function Dashboard({state}){
  useEffect(()=>{
   function key(e){
    if(e.defaultPrevented||page||selected||e.target.closest?.('input,select,textarea'))return;
-   if(e.key==='Escape'||e.key==='F11'){e.preventDefault();action('exit-fullscreen')}
+   if(e.key==='Escape'||e.key==='F11'){e.preventDefault();action(e.key==='F11'&&windowed?'fullscreen':'exit-fullscreen')}
    if(e.key===','&&(e.metaKey||e.ctrlKey)){e.preventDefault();settings('usage')}
   }
   window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
- },[selected,settings,page]);
+ },[selected,settings,page,windowed]);
  useEffect(()=>{if(selected&&selected!=='guide'&&!early)open(null)},[early,selected]);
  return <>
-  <div hidden={!!page} className={'shell providers-'+accounts.length}>
+  <div hidden={!!page} className={'shell providers-'+accounts.length+(windowed?' windowed':'')}>
    <Toolbar {...{state,now:time,open,settings}}/>
    {state.fullscreen?.notice&&<div role="status" className="notice">{state.fullscreen.notice}</div>}
    {state.keyNotice&&<div className="notice" role="status">{state.keyNotice}</div>}
