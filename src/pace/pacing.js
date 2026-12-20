@@ -5,7 +5,7 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const DAY=86400000;
-  const CLOCK_SKEW=5*60000;
+  const CLOCK_SKEW=5*60000,JITTER=10000;
   const Active=typeof module==='object'&&module.exports?require('./active-time.js'):globalThis.ActiveTime;
   function timestamp(value){
     if(typeof value==='number'&&Number.isFinite(value)) return value;
@@ -85,19 +85,35 @@
     if(start-at>CLOCK_SKEW) refuse('This computer\u2019s clock looks about '+Math.round((start-at)/60000)+' minutes slow. Set the time automatically, then refresh.');
     if(at>=reset) refuse('The provider returned a window that has already ended. If this continues, this computer\u2019s clock may be fast. Set the time automatically, then refresh.');
     const from=Math.min(start,at);
-    return {startAt:new Date(from).toISOString(),startInferred:true,resetAt:new Date(from+length).toISOString()};
+    return {startAt:new Date(from).toISOString(),reportedStartAt:new Date(start).toISOString(),startInferred:true,resetAt:new Date(from+length).toISOString()};
   }
-  // Until something is used, each read gives a new window, and so does one that inferredWindow moved. Returns the keys
-  // of such windows that a later one has replaced: they are not history, and leaving one is not a reset.
-  function unusedWindows(rows){
-    const latest=new Map(),used=new Set(),keys=new Map();
-    for(const row of rows){
-      const limit=JSON.stringify([row.limitId,row.slot]),at=timestamp(row.observedAt),window=key(row);
-      keys.set(window,limit);
-      if(!row.startInferred||row.usedPercent>0&&at!==timestamp(row.startAt)) used.add(window);
-      if(!(at<latest.get(limit)?.at)) latest.set(limit,{at,window});
+  // An unused window is a placeholder: the provider moves it to "now" on every read. These helpers compare the starts
+  // that the provider reported. Readings saved before reportedStartAt existed never count as placeholders.
+  const started=o=>timestamp(o.reportedStartAt??o.startAt);
+  const reportedKey=o=>JSON.stringify([o.limitId,o.slot,started(o),started(o)+timestamp(o.resetAt)-timestamp(o.startAt)]);
+  const isPlaceholder=o=>o.startInferred===true&&!!o.reportedStartAt&&o.usedPercent===0&&Math.abs(timestamp(o.observedAt)-started(o))<=CLOCK_SKEW;
+  const sameLimit=(a,b)=>a.limitId===b.limitId&&a.slot===b.slot;
+  // How far the start moved, compared with the time between the two readings. Zero for a moving window.
+  const drift=(a,b)=>Math.abs(started(b)-started(a)-(timestamp(b.observedAt)-timestamp(a.observedAt)));
+  // Returns the keys of placeholders that the latest one replaces. The window must have been seen once, at its start,
+  // and have moved exactly as far as the clock before it ended. Anything less certain stays in the history.
+  function replacedPlaceholders(rows){
+    const limits=new Map(),keys=new Set();
+    for(const row of rows){const id=JSON.stringify([row.limitId,row.slot]);if(!limits.has(id))limits.set(id,[]);limits.get(id).push(row);}
+    for(const all of limits.values()){
+      const sorted=all.sort((a,b)=>timestamp(a.observedAt)-timestamp(b.observedAt)),latest=sorted.at(-1),length=o=>timestamp(o.resetAt)-timestamp(o.startAt);
+      if(!isPlaceholder(latest)) continue;
+      for(let i=sorted.length-2;i>=0&&isPlaceholder(sorted[i]);i--){
+        const old=sorted[i],seenAgain=sorted.some(o=>o!==old&&Math.abs(started(o)-started(old))<=JITTER);
+        if(!seenAgain&&drift(old,latest)<=JITTER&&length(old)===length(latest)&&timestamp(latest.observedAt)<timestamp(old.resetAt)) keys.add(key(old));
+      }
     }
-    return new Set([...keys].filter(([window,limit])=>!used.has(window)&&latest.get(limit).window!==window).map(([window])=>window));
+    return keys;
+  }
+  // True when the previous window was never seen to be in use or fixed, so the next one is not a reset to tell about.
+  function leftUnused(history,previous,next){
+    return isPlaceholder(previous)&&timestamp(next.observedAt)<timestamp(previous.resetAt)&&
+      !history.some(o=>o!==previous&&sameLimit(o,previous)&&Math.abs(started(o)-started(previous))<=JITTER&&drift(o,previous)>JITTER);
   }
   function parseImport(payload,observedAt){
     if(Array.isArray(payload)) return payload.map(validate);
@@ -118,5 +134,5 @@
     if(!out.length) throw new Error('No quota windows were returned; no budget is inferred.');
     return out;
   }
-  return {analyze,validate,key,unusedWindows,parseImport,timestamp,DAY};
+  return {analyze,validate,key,reportedKey,replacedPlaceholders,leftUnused,parseImport,timestamp,DAY};
 });

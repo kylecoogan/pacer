@@ -14,13 +14,13 @@ try{history=JSON.parse(fs.readFileSync(historyPath,'utf8')).observations.map(P.v
 try{const saved=JSON.parse(fs.readFileSync(settingsPath,'utf8'));settings=A.validateSettings(saved.settings);alertMemory=saved.memory||{};}catch{}
 let dailyBaselines=[];
 try{dailyBaselines=JSON.parse(fs.readFileSync(baselinePath,'utf8')).baselines.map(b=>({...b,observation:P.validate(b.observation)}));}catch{}
-// Windows that ended without any use. They leave the history and both daily records at the next save.
-let unused=new Set();
-function saveBaselines(){unused=P.unusedWindows(history);history=history.filter(o=>!unused.has(P.key(o)));dailyBaselines=dailyBaselines.filter(b=>!unused.has(P.key(b.observation)));dailyBaselines=Display.recordBaselines(history,settings,dailyBaselines);fs.writeFileSync(baselinePath,JSON.stringify({version:1,baselines:dailyBaselines},null,2));}
+// Unused windows that the latest reading moved. They leave the history and both daily records.
+let replaced=new Set();
+function saveBaselines(){replaced=P.replacedPlaceholders(history);history=history.filter(o=>!replaced.has(P.key(o)));dailyBaselines=dailyBaselines.filter(b=>!replaced.has(P.key(b.observation)));dailyBaselines=Display.recordBaselines(history,settings,dailyBaselines);fs.writeFileSync(baselinePath,JSON.stringify({version:1,baselines:dailyBaselines},null,2));}
 saveBaselines();
 let dailyAllowances=[],allowanceError=null;
 try{dailyAllowances=JSON.parse(fs.readFileSync(allowancePath,'utf8')).allocations.map(Budget.validateRecord);}catch(e){if(e.code!=='ENOENT')allowanceError='Saved daily allocation could not be loaded; it will not be renewed automatically.';}
-function saveAllowances(){if(allowanceError)return;dailyAllowances=dailyAllowances.filter(r=>!unused.has(r.epoch));dailyAllowances=Budget.recordAllocations(history,settings,dailyAllowances);fs.writeFileSync(allowancePath,JSON.stringify({version:1,allocations:dailyAllowances},null,2));}
+function saveAllowances(){if(allowanceError)return;dailyAllowances=dailyAllowances.filter(r=>!replaced.has(r.epoch));dailyAllowances=Budget.recordAllocations(history,settings,dailyAllowances);fs.writeFileSync(allowancePath,JSON.stringify({version:1,allocations:dailyAllowances},null,2));}
 saveAllowances();
 function state(){
  const groups=new Map();for(const row of history){const id=JSON.stringify([row.limitId,row.slot]);if(!groups.has(id))groups.set(id,[]);groups.get(id).push(row);}

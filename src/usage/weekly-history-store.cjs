@@ -25,11 +25,11 @@ class History{
  }
  trim(){for(const name of ['Codex','Claude','Gemini']){const rows=[...this.records.values()].filter(r=>r.provider===name).sort((a,b)=>Series.time(a.observedAt)-Series.time(b.observedAt));const cutoff=(Series.time(rows.at(-1)?.observedAt)??0)-KEEP_MS,kept=rows.filter(r=>Series.time(r.observedAt)>=cutoff).slice(-MAX_ROWS),keys=new Set(kept.map(Series.rowKey));for(const r of rows)if(!keys.has(Series.rowKey(r)))this.records.delete(Series.rowKey(r));}}
  // Codex moves an unused week on every read. Keep only its latest position, so it adds no weeks or daily budgets.
- dropUnused(name){
-  const unused=Pacing.unusedWindows([...this.records.values()].filter(r=>r.provider===name));
-  if(!unused.size)return false;
-  for(const [key,r] of this.records)if(r.provider===name&&unused.has(Pacing.key(r)))this.records.delete(key);
-  this.allowances?.forget(name,unused);
+ dropReplaced(name){
+  const replaced=Pacing.replacedPlaceholders([...this.records.values()].filter(r=>r.provider===name));
+  if(!replaced.size)return false;
+  for(const [key,r] of this.records)if(r.provider===name&&replaced.has(Pacing.key(r)))this.records.delete(key);
+  this.allowances?.forget(name,replaced);
   return true;
  }
  save(){
@@ -90,7 +90,7 @@ class History{
   let changed=false;for(const row of [...incoming,...archive,...baselineObservations,...dashboard.windows.flatMap(w=>w.weeklyCycle?[w.weeklyCycle.latest]:[])]){
    if(retain(this.records,name,row,receipt))changed=true;
   }
-  if(name==='Codex'&&this.dropUnused(name))changed=true;
+  if(this.dropReplaced(name))changed=true;
   if(changed)this.trim();
   // An earlier atomic replace can fail while the in-memory sample survives.
   if(changed||this.retryWrite)this.save();

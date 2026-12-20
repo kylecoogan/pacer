@@ -25,9 +25,9 @@ for(const file of copies)test(file+' accepts a small clock difference and refuse
  // Only a start that Pacer worked out from the reset is corrected. One that was supplied must be right.
  assert.throws(()=>P.parseImport([{limitId:'codex',slot:'secondary',usedPercent:0,observedAt:iso(begin),startAt:iso(begin+second),resetAt:iso(begin+week)}]),/within its quota window/);
 });
-test('the copies of the pacing code handle the clock and unused windows in the same way',()=>{
+test('the copies of the pacing code handle the clock and placeholders in the same way',()=>{
  const parts=file=>{const text=fs.readFileSync(path.join(root,file),'utf8').replace(/\r/g,'');
-  return [/const CLOCK_SKEW=.*/,/  function inferredWindow[\s\S]*?\n  }/,/  function unusedWindows[\s\S]*?\n  }/].map(part=>text.match(part)?.[0])};
+  return [/const CLOCK_SKEW=.*/,/  function inferredWindow[\s\S]*?\n  }/,/  function replacedPlaceholders[\s\S]*?\n  }/,/  function leftUnused[\s\S]*?\n  }/,/  const started=.*/,/  const isPlaceholder=.*/].map(part=>text.match(part)?.[0])};
  for(const file of copies){assert.ok(parts(file).every(Boolean),file);assert.deepEqual(parts(file),parts(copies[0]),file)}
 });
 // Answers the two allowed requests like `codex app-server`. answer() gives the limits at that moment.
@@ -47,21 +47,27 @@ function windows(t,answer){
  let handler;
  t.mock.method(http,'createServer',f=>{handler=f;return {listen(){},close(){}}});
  t.mock.method(children,'spawn',codex(answer));
+ const boot=()=>{
+ for(const file of Object.keys(require.cache))if(path.basename(path.dirname(file))===path.basename(dir))delete require.cache[file];
  const signals=['SIGINT','SIGTERM'].map(name=>[name,process.listeners(name)]);
  process.argv=[argv[0],'server.cjs','--automatic','--resident','--codex',process.execPath,'--profile',dir];
  try{require(path.join(dir,'server.cjs'))}finally{process.argv=argv}
  for(const [name,before] of signals)for(const f of process.listeners(name))if(!before.includes(f))process.off(name,f);
- return ()=>new Promise((resolve,reject)=>{
+ };
+ boot();
+ const refresh=()=>new Promise((resolve,reject)=>{
   const res={setHeader(){},writeHead(){},end:body=>resolve(JSON.parse(body))};
   handler({url:'/api/refresh?client=12345678',method:'POST',headers:{host:'127.0.0.1:4317','x-codex-pace':'local'}},res).catch(reject);
  });
+ return Object.assign(refresh,{restart:boot,seed:rows=>{fs.writeFileSync(path.join(dir,'readings.local.json'),JSON.stringify({version:1,observations:rows}));boot();}});
 }
 function mac(t,answer){
  const data=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer clock '));
  t.after(()=>fs.rmSync(data,{recursive:true,force:true}));
- const collector=create({data,now:()=>Date.now(),spawnProcess:codex(answer)});
- t.after(()=>collector.close());
- return ()=>collector.read('Codex',true);
+ let collector;
+ const boot=()=>{collector?.close();collector=create({data,now:()=>Date.now(),spawnProcess:codex(answer)})};
+ boot();t.after(()=>collector.close());
+ return Object.assign(()=>collector.read('Codex',true),{restart:boot,seed:rows=>{fs.writeFileSync(path.join(data,'mac-collector-Codex.json'),JSON.stringify({history:rows,allocations:[]}));boot();}});
 }
 for(const [name,collector] of Object.entries({Windows:windows,Mac:mac}))for(const slow of [40570,-40570])
 test(name+': an early reset, an unused week and the first use, on a clock '+slow/1000+' seconds slow',async t=>{
@@ -97,11 +103,13 @@ test(name+': an early reset, an unused week and the first use, on a clock '+slow
   if(last.raw.dailyAllowances)assert.deepEqual([last.raw.dailyAllowances.length,last.raw.dailyBaselines.length],[2,2]);
   if(last.raw.notices)assert.equal(resets(last.raw),1,'the early reset is told once');
  }
- // The provider fixes the window at the first use, just before a read: its start is still ahead of a slow clock.
+ // The provider fixes the window at the first use, just before a read: its start is still ahead of a slow clock, so
+ // that reading is moved. It has real usage and stays, and so does the last unused one.
+ const extra=slow>0?4:3;
  wait(5*minute);used=1;since=Math.floor(provider()/1000)*1000;await check();
  for(used of [1,2,4,4]){wait(5*minute);last=await check()}
  assert.equal(last.model.resetAt,iso(since+week));assert.equal(last.raw.pace[0].latest.startAt,iso(since));
- assert.equal(cycles(last.raw.observations),2);assert.deepEqual(kept(),[2,2]);
+ assert.equal(cycles(last.raw.observations),extra);assert.deepEqual(kept(),[extra,extra]);
  assert.equal(last.raw.pace[0].sampleCount,slow>0?4:5);assert.equal(last.model.usedToday,3);
  assert.equal(last.raw.observations.filter(r=>r.usedPercent===87).length,2,'the week before stays in the history');
  if(last.raw.notices)assert.equal(resets(last.raw),1,'the first use is not a reset');
@@ -117,11 +125,112 @@ for(const [name,collector] of Object.entries({Windows:windows,Mac:mac}))test(nam
  const good=await refresh();
  assert.ok(!good.error);assert.equal(store.update('Codex',good,Date.now()).model.weeklyRemaining,100);
 });
-test('only windows without any use are dropped, and never the latest one',()=>{
+// One collector and the app's own history, on a computer clock that can be changed. skew is the provider's clock minus this one.
+function setup(t,collector,at=begin){
+ t.mock.timers.enable({apis:['Date','setInterval'],now:at});
+ const s={used:0,since:null,skew:0,jitter:0,limits:null};
+ const go=collector(t,()=>s.limits?.()??reply(s.used,Math.floor((s.since??Date.now()+s.skew)/1000)*1000+s.jitter));
+ const files=fs.mkdtempSync(path.join(os.tmpdir(),'Pacer clock '));
+ t.after(()=>fs.rmSync(files,{recursive:true,force:true}));
+ const config={file:path.join(files,'weekly.json'),allowanceFile:path.join(files,'daily.json')};
+ const open=()=>{s.history=new History(config);s.store=new Store({history:s.history,weekdayWeights:true,schedule:{timezone:'America/Los_Angeles',startHour:8,endHour:24}})};
+ open();
+ return Object.assign(s,{config,seed:go.seed,open,
+  wait:ms=>t.mock.timers.setTime(Date.now()+ms),
+  restart(){go.restart();open()},
+  async read(){s.raw=await go();assert.ok(!s.raw.error,s.raw.error);s.view=s.store.update('Codex',s.raw,Date.now());assert.equal(s.view.model.collection.state,'connected',s.view.model.collection.reason)},
+  async reads(count,every=5*minute){for(let i=0;i<count;i++){await s.read();s.wait(every)}},
+  rows:test=>[s.raw.observations.filter(test).length,[...s.history.records.values()].filter(test).length],
+  days:start=>[...(s.raw.dailyAllowances?[s.raw.dailyAllowances]:[]),[...s.history.allowances.records.values()]].map(list=>list.filter(r=>JSON.parse(r.epoch)[2]===start).length),
+  starts:()=>new Set(s.raw.observations.map(r=>r.startAt)).size,
+  alerts:kind=>s.raw.notices?.filter(n=>n.kind===kind).length
+ });
+}
+const both=(name,run)=>{for(const [system,collector] of Object.entries({Windows:windows,Mac:mac}))test(system+': '+name,t=>run(setup(t,collector)))};
+const alerted=(s,kind,count)=>{if(s.raw.notices)assert.equal(s.alerts(kind),count,kind+' alerts')};
+for(const end of ['natural end','early reset'])both('a fixed week that stays at 0% is kept after its '+end,async s=>{
+ s.since=begin;s.wait(hour);await s.reads(end==='natural end'?13:6,12*hour);
+ const count=s.raw.observations.length,days=s.days(begin);
+ s.since=end==='natural end'?begin+week:null;s.wait(Math.max(0,(s.since??0)+hour-Date.now()));s.used=s.since?2:0;await s.reads(3);
+ assert.deepEqual(s.rows(r=>r.startAt===iso(begin)),[count,count]);assert.deepEqual(s.days(begin),days);alerted(s,'reset',1);
+});
+both('a fixed week read twice at its start is kept after an early reset',async s=>{
+ s.since=begin;s.wait(second);await s.reads(2,2*minute);s.since=null;await s.reads(4);
+ assert.deepEqual(s.rows(r=>r.startAt===iso(begin)),[2,2]);assert.equal(s.starts(),2);alerted(s,'reset',1);
+});
+both('a fixed week on a slow clock is kept even while its start is still ahead',async s=>{
+ s.skew=4*minute;s.since=begin+s.skew;await s.reads(3,minute);s.since=null;s.wait(5*minute);await s.reads(4);
+ assert.deepEqual(s.rows(r=>r.reportedStartAt===iso(begin+4*minute)),[3,3]);assert.equal(s.starts(),4);alerted(s,'reset',1);
+});
+both('changes of a second in the reset time do not cost a fixed week its readings',async s=>{
+ s.since=begin;
+ for(let i=0;i<12;i++){s.jitter=i%3*second;s.wait(i<4?6*second:2*minute);await s.read()}
+ s.jitter=0;s.since=null;s.wait(5*minute);await s.reads(4);
+ assert.deepEqual(s.rows(r=>Date.parse(r.startAt)<begin+minute),[12,12]);
+});
+both('a first reading with real usage is kept when the next one comes a week later',async s=>{
+ s.skew=40570;await s.reads(2);s.used=12;s.since=Date.now()+30*second;await s.read();
+ s.used=1;s.since=begin+8*day;s.wait(8*day+hour);await s.reads(2);
+ assert.deepEqual(s.rows(r=>r.usedPercent===12),[1,1]);
+});
+for(const [kind,used] of [['ahead',12],['near',95]])both('the "'+kind+'" alert comes once when the first reading was moved',async s=>{
+ s.skew=40570;await s.reads(2);s.used=used;s.since=Date.now()+30*second;await s.reads(4);
+ alerted(s,kind,1);alerted(s,'reset',0);assert.equal(s.raw.pace[0].latest.startAt,iso(Math.floor(s.since/1000)*1000));
+});
+both('an unused week that becomes fixed at 0% and is then used',async s=>{
+ await s.reads(6);assert.equal(s.starts(),1);
+ s.since=Date.now()-second;const fixed=iso(s.since);await s.reads(20);
+ s.used=3;await s.reads(2);
+ assert.deepEqual(s.rows(r=>r.startAt===fixed),[22,22]);alerted(s,'reset',0);
+});
+both('a restart between reads changes nothing',async s=>{
+ for(let i=0;i<8;i++){await s.read();s.wait(5*minute);s.restart()}
+ assert.equal(s.starts(),1);assert.equal(s.history.records.size,1);assert.equal(s.history.allowances.records.size,1);alerted(s,'reset',0);
+});
+both('a corrected clock leaves at most one extra unused window and tells of no reset',async s=>{
+ for(const [from,to] of [[40570,0],[-40570,0],[0,40570],[0,-40570]]){
+  s.skew=from;await s.reads(3);const before=s.starts();
+  // Setting this computer's clock moves its time by the change in the difference.
+  s.wait(from-to);s.skew=to;await s.reads(4);
+  assert.ok(s.starts()<=before+1);alerted(s,'reset',0);
+ }
+});
+for(const skew of [5*minute,-5*minute+second])both('an unused week on a clock '+skew/1000+' seconds off adds nothing',async s=>{
+ s.skew=skew;await s.reads(6);assert.equal(s.starts(),1);assert.equal(s.history.records.size,1);alerted(s,'reset',0);
+});
+both('several limits are kept apart',async s=>{
+ const window=(used,minutes,start)=>({usedPercent:used,windowDurationMins:minutes,resetsAt:Math.floor(start/1000)+minutes*60});
+ s.limits=()=>({rateLimits:{limitId:'codex',primary:window(0,300,begin-minute),secondary:window(0,10080,Date.now())}});
+ await s.reads(10);
+ const primary=r=>r.slot==='primary',count=test=>s.raw.observations.filter(test).length;
+ assert.deepEqual([count(primary),count(r=>!primary(r))],[10,1]);
+ s.limits=()=>({rateLimits:{limitId:'codex',primary:window(0,300,Date.now()),secondary:window(4,10080,begin+50*minute-second)}});
+ await s.reads(5);
+ assert.deepEqual([count(primary),count(r=>!primary(r)&&r.usedPercent===4)],[11,5]);
+});
+for(const [name,old] of Object.entries({
+ 'a fixed week at 0%':Array.from({length:12},(_,i)=>[begin-6*day,begin-6*day+i*12*hour]),
+ 'one unused week for each read':Array.from({length:12},(_,i)=>[begin-hour+i*5*minute,begin-hour+i*5*minute])
+}))both('history saved before this version is left alone: '+name,async s=>{
+ const rows=old.map(([start,at])=>({provider:'Codex',limitId:'codex',slot:'secondary',usedPercent:0,startInferred:true,startAt:iso(start),resetAt:iso(start+week),observedAt:iso(at),source:'official app-server automatic'}));
+ s.seed(rows);fs.writeFileSync(s.config.file,JSON.stringify({version:1,observations:rows}));s.open();
+ await s.reads(5);s.restart();await s.reads(2);
+ const times=new Set(rows.map(r=>r.observedAt)),kept=r=>times.has(r.observedAt);
+ assert.deepEqual(s.rows(kept),[12,12]);assert.deepEqual(JSON.parse(fs.readFileSync(s.config.file)).observations.filter(kept),rows);
+ assert.equal(s.starts(),new Set(old.map(([start])=>start)).size+1);
+});
+test('only a 0% reading that certainly moved is replaced',()=>{
  const P=require(path.join(root,copies[0]));
- const row=(start,at,used,more)=>({limitId:'codex',slot:'secondary',startInferred:true,startAt:iso(start),resetAt:iso(start+week),observedAt:iso(at),usedPercent:used,...more});
- const real=[row(begin,begin+minute,0),row(begin,begin+hour,0),row(begin,begin+2*hour,5)],unused=row(begin+day,begin+day,0),latest=row(begin+2*day,begin+2*day,0);
- const supplied=row(begin+day,begin+day+1,0,{startInferred:false,slot:'primary'}),later=row(begin+2*day,begin+2*day,1,{slot:'primary'});
- assert.deepEqual([...P.unusedWindows([...real,unused,latest,supplied,later])],[P.key(unused)]);
- assert.equal(P.unusedWindows([]).size,0);
+ const row=(reported,at,used=0,more)=>({limitId:'codex',slot:'secondary',startInferred:true,reportedStartAt:iso(begin+reported),startAt:iso(begin+Math.min(reported,at)),resetAt:iso(begin+Math.min(reported,at)+week),observedAt:iso(begin+at),usedPercent:used,...more});
+ const next=row(5*minute,5*minute),drops=(...rows)=>[...P.replacedPlaceholders(rows)].length;
+ assert.equal(drops(row(0,0),next),1);assert.equal(drops(next,row(0,0)),1,'in any order');
+ assert.equal(drops(row(minute,0),row(6*minute,5*minute)),1,'on a slow clock');
+ for(const [why,...rows] of [
+  ['latest',next],['real usage',row(0,0,.1),next],['followed by usage',row(0,0),row(5*minute,5*minute,1)],
+  ['seen twice',row(0,0),row(0,2*minute),next],['seen twice, a second apart',row(0,0),row(second,2*minute),next],
+  ['read after its start',row(0,5*minute+1),row(10*minute,10*minute)],['did not move with the clock',row(0,2*minute),next],
+  ['already ended',row(0,0),row(week,week)],['usage in between',row(0,0),row(minute,minute,1),next],
+  ['another length',row(0,0),{...next,resetAt:iso(begin+5*hour)}],['another limit',row(0,0,0,{limitId:'other'}),next],
+  ['saved before this version',row(0,0,0,{reportedStartAt:undefined}),next],['supplied start',row(0,0,0,{startInferred:false}),next]
+ ])assert.equal(drops(...rows),0,why);
 });

@@ -18,7 +18,7 @@ function record(name,input,now=Date.now()){
   if(r.basis==='first-reading estimate'&&at!==reference)return null;
   const wakingHours=Active.duration(at,end,preferences)/Active.HOUR,horizonHours=Active.duration(at,reset,preferences)/Active.HOUR,expected=horizonHours>0?r.remainingAtAllocation*wakingHours/horizonHours:0;
   if(!near(r.wakingHours,wakingHours)||!near(r.horizonHours,horizonHours)||!near(amount,expected))return null;
-  return {provider:name,version:1,id:r.id,epoch:key,day:period.day,preferences,allocationAt:new Date(at).toISOString(),periodStart:new Date(period.start).toISOString(),periodEnd:new Date(end).toISOString(),referenceAt:new Date(reference).toISOString(),baselineUsed:r.baselineUsed,remainingAtAllocation:r.remainingAtAllocation,wakingHours,horizonHours,allocation:amount,basis:r.basis,sources:sources.map(({startInferred,...o})=>o)};
+  return {provider:name,version:1,id:r.id,epoch:key,day:period.day,preferences,allocationAt:new Date(at).toISOString(),periodStart:new Date(period.start).toISOString(),periodEnd:new Date(end).toISOString(),referenceAt:new Date(reference).toISOString(),baselineUsed:r.baselineUsed,remainingAtAllocation:r.remainingAtAllocation,wakingHours,horizonHours,allocation:amount,basis:r.basis,sources:sources.map(({startInferred,reportedStartAt,...o})=>o)};
  }catch{return null;}
 }
 function project(r,cycle){

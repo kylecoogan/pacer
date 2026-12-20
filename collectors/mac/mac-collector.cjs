@@ -65,9 +65,9 @@ function project(name,response,previous,at,file){
   if(!rows.some(r=>name==='Codex'?Date.parse(r.resetAt)-Date.parse(r.startAt)>=6*P.DAY:r.slot==='seven_day')) throw Error();
   if(previous.history.some(o=>Date.parse(o.observedAt)>at)) throw Error();
   const all=[...previous.history,...rows.map(checkedRow)];
-  const unused=name==='Codex'?P.unusedWindows(all):new Set();
-  const history=all.filter(o=>!unused.has(P.key(o))).slice(-5000);
-  const allocations=B.recordAllocations(history,settings,previous.allocations.filter(r=>!unused.has(r.epoch)));
+  const replaced=P.replacedPlaceholders(all);
+  const history=all.filter(o=>!replaced.has(P.key(o))).slice(-5000);
+  const allocations=B.recordAllocations(history,settings,previous.allocations.filter(r=>!replaced.has(r.epoch)));
   const pace=rows.map(row=>{
     const samples=history.filter(o=>o.slot===row.slot&&o.limitId===row.limitId);
     const p=P.analyze(samples,at,settings);
