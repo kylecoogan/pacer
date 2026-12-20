@@ -6,7 +6,7 @@ function fixture(){
  let busy=false;
  const fullscreen={state:()=>state,
   displays:()=>[{id:333,label:'PRIVATE DISPLAY'},{id:444,label:'PRIVATE MONITOR'}],
-  enter:async id=>{sent.push(['enter',id]);state.active=true;return true},
+  enter:async(id,mode)=>{sent.push(['enter',id]);state.active=true;state.mode=mode;return true},
   setTheme:v=>{state.theme=v;sent.push(['theme',v])}
  };
  const view=require('../../build/app/mobile/mobile-window-control.cjs').create({fullscreen:()=>fullscreen,preferences:()=>prefs,
@@ -29,6 +29,14 @@ test('a paired screen gets a small typed set of Pacer display controls without c
  await view({mode:'horizontal'});await view({height:56});await view({position:'over'});
  assert.equal((await get()).height,56);assert.deepEqual(sent.at(-1),['place','over',444]);
  await view({mode:'fullscreen'});assert.equal((await get()).mode,'fullscreen');
+});
+test('a paired screen can choose the dashboard window and move it without making it fullscreen',async()=>{
+ const {view,sent}=fixture();
+ assert.equal((await view({mode:'window'})).mode,'window');
+ assert.deepEqual(sent.at(-1),['enter',null],'The window returns to its own saved place');
+ assert.equal((await view({display:1})).mode,'window');assert.deepEqual(sent.at(-1),['enter',333]);
+ assert.equal(await view({pin:true}),null);assert.equal(await view({height:48}),null);
+ assert.equal((await view({mode:'fullscreen'})).mode,'fullscreen');
 });
 test('unsupported actions, hidden bridges and conflicting PC edits cannot change the window',async()=>{
  const {view,sent,busy}=fixture();

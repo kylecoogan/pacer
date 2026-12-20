@@ -28,6 +28,7 @@ function desktop() {
   if (args[0] === 'keys') {
     require('../platform/windows/build-native.cjs').build('build/test-helpers', { testOnly: true });
   }
+  if (args[0] === 'window') return node('tests/desktop/window-mode-run.cjs', ...args.slice(1));
   if (args.length && args[0] !== 'all') return check(args[0]);
   // Give each existing suite its own isolated profile and timeout.
   for (const mode of ['orbit', 'inline', 'welcome', 'recorder', 'access', 'duet']) check(mode);

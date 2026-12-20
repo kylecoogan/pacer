@@ -17,7 +17,9 @@ Both platforms need a supported account and the provider’s own signed-in tools
 4. Optionally select local agents. Only the profiles you choose can be updated by setup. If supported, choose whether to include pace warnings. You can skip this and decide later.
 5. Review your settings, select any answer to change it and open the dashboard. **Preview onboarding** replays these questions with simulated connections. It discards changes and leaves your real settings intact.
 
-Use **Settings** on the dashboard to edit your choices later. Escape returns to the strip. Use the strip’s dashboard button to return to fullscreen.
+Use **Settings** on the dashboard to edit your choices later. Escape returns to the strip. Use the strip’s dashboard button to return to the dashboard.
+
+The dashboard opens in fullscreen. Choose **Window** in its toolbar to use an ordinary window that you can move, resize, minimize and place behind other windows. Choose **Fullscreen** to switch back. The strip’s menu and the tray menu offer the same choice. Pacer remembers the last view and the window’s size and place. Closing the window returns to the strip.
 
 ## Set a shortcut
 

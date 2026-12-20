@@ -151,18 +151,24 @@ function render(next){
  const orientation=document.getElementById('orientation');
  orientation.setAttribute('aria-pressed',String(vertical));
  orientation.title=vertical?'Switch to horizontal strip':'Switch to vertical strip';
+ const dashboard=document.getElementById('open-dashboard');
+ dashboard.title=next.dashboardMode==='window'?'Open dashboard window':'Open fullscreen dashboard';
+ dashboard.setAttribute('aria-label',dashboard.title);
  document.getElementById('pin').setAttribute('aria-pressed',String(!!next.alwaysOnTop));
  tick();
 }
 
 for(const [id,action] of [['phone','phone'],['dash-phone','phone'],['orientation','orientation'],['pin','pin'],
- ['menu','menu'],['close','hide'],['open-dashboard','fullscreen']]){
+ ['menu','menu'],['close','hide']]){
  document.getElementById(id).addEventListener('click',()=>window.pacerStrip.action(action));
 }
+// The dashboard opens in the view that was used last.
+const openDashboard=()=>window.pacerStrip.action(state?.dashboardMode==='window'?'window':'fullscreen');
+document.getElementById('open-dashboard').addEventListener('click',openDashboard);
 readings.addEventListener('click',event=>{
  const button=event.target.closest('button');
  if(!button||button.disabled||event.detail>1)return;
- if(button.matches('.pane-open'))window.pacerStrip.action('fullscreen');
+ if(button.matches('.pane-open'))openDashboard();
 });
 readings.addEventListener('dblclick',event=>{
  if(event.target.closest('.pane')&&!event.target.closest('button'))window.pacerStrip.action('menu');

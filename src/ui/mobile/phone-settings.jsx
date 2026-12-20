@@ -111,10 +111,10 @@ export function ComputerDisplay({client}){
  return <div className="phone-display">
   <p>These controls change the Pacer window on your computer immediately. Your phone keeps its own layout and theme.</p>
   {state&&<>
-   {select('mode','desktop-mode','View',[['fullscreen','Full screen'],['horizontal','Horizontal strip'],['vertical','Vertical column']])}
+   {select('mode','desktop-mode','View',[['fullscreen','Full screen'],['window','Window'],['horizontal','Horizontal strip'],['vertical','Vertical column']])}
    {state.count>1&&select('display','desktop-monitor','Monitor',Array.from({length:state.count},(_,i)=>[i+1,'Display '+(i+1)]),Number)}
    {select('theme','desktop-theme','Dashboard theme',[['light','Light'],['dark','Dark']])}
-   {state.mode!=='fullscreen'&&<label className="line">Keep above other apps<input type="checkbox" checked={state.pin} disabled={busy} onChange={e=>apply({pin:e.target.checked})}/></label>}
+   {!['fullscreen','window'].includes(state.mode)&&<label className="line">Keep above other apps<input type="checkbox" checked={state.pin} disabled={busy} onChange={e=>apply({pin:e.target.checked})}/></label>}
    {state.mode==='horizontal'&&<>
     {select('height','desktop-height','Strip height',[['','Match taskbar'],...[40,44,48,56,64,72,80].map(n=>[n,n+' px'])],v=>v?Number(v):null)}
     <div className="line"><button className="secondary" type="button" disabled={busy} onClick={()=>apply({position:'above'})}>Above taskbar</button>

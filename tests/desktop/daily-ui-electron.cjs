@@ -46,7 +46,7 @@ function samples(now=Date.parse('2027-10-13T20:00:00Z')){
  return [codex,claude,gemini];
 }
 // The exact accessible names, in order. An extra or missing action fails here.
-const toolbarActions=['Preview onboarding','Local agents','How it works','Mobile view','Choose display','Light mode','Settings','Switch to compact strip'];
+const toolbarActions=['Preview onboarding','Local agents','How it works','Mobile view','Choose display','Light mode','Settings','Switch to window','Switch to compact strip'];
 async function checkToolbar(w,js,capture,post,data){
  const names=()=>js('[...document.querySelectorAll(".toolbar nav button")].map(b=>b.getAttribute("aria-label")||b.innerText.trim())');
  for(const width of [1920,1366,1321,1320,1100,860,859,730,680,602,601,600,567,565,563,480,420,360]){
