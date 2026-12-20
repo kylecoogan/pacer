@@ -24,6 +24,14 @@ class History{
   }catch(e){if(e.code!=='ENOENT'){this.error='Saved history could not be loaded; the existing file is preserved.';this.writable=false;}}
  }
  trim(){for(const name of ['Codex','Claude','Gemini']){const rows=[...this.records.values()].filter(r=>r.provider===name).sort((a,b)=>Series.time(a.observedAt)-Series.time(b.observedAt));const cutoff=(Series.time(rows.at(-1)?.observedAt)??0)-KEEP_MS,kept=rows.filter(r=>Series.time(r.observedAt)>=cutoff).slice(-MAX_ROWS),keys=new Set(kept.map(Series.rowKey));for(const r of rows)if(!keys.has(Series.rowKey(r)))this.records.delete(Series.rowKey(r));}}
+ // Codex moves an unused week on every read. Keep only its latest position, so it adds no weeks or daily budgets.
+ dropUnused(name){
+  const unused=Pacing.unusedWindows([...this.records.values()].filter(r=>r.provider===name));
+  if(!unused.size)return false;
+  for(const [key,r] of this.records)if(r.provider===name&&unused.has(Pacing.key(r)))this.records.delete(key);
+  this.allowances?.forget(name,unused);
+  return true;
+ }
  save(){
   if(!this.file||!this.writable)return;
   this.retryWrite=false;
@@ -71,14 +79,6 @@ class History{
   if(!latest)return null;
   const c=Series.cycle(name,latest,{timezone:'America/Los_Angeles',startHour:8,endHour:24});
   return {limitId:latest.limitId,slot:latest.slot,startAt:latest.startAt,resetAt:latest.resetAt,numeric:false,weeklyCycle:c,weeklyAllowances:this.allowances?.forCycle(name,c)||[],weeklyAllowanceError:this.allowances?.error,weeklySamples:Series.rows(name,records,c),weeklyHistory:{retention:'Genuine source observations retained locally for up to eight weeks.',error:this.error||this.sourceError,origin:'Saved quota history; current budget unconfirmed'}};
- }
- // Codex moves an unused week on every read. Keep only its latest position, so it adds no weeks or daily budgets.
- dropUnused(name){
-  const unused=Pacing.unusedWindows([...this.records.values()].filter(r=>r.provider===name));
-  if(!unused.size)return false;
-  for(const [key,r] of this.records)if(r.provider===name&&unused.has(Pacing.key(r)))this.records.delete(key);
-  this.allowances?.forget(name,unused);
-  return true;
  }
  enrich(name,raw,dashboard,snapshot=name==='Claude'?this.claudeSnapshot():null){
   const incoming=Array.isArray(raw?.observations)?raw.observations:[];
