@@ -32,6 +32,14 @@ class Allowances{
   let changed=false;for(const input of inputs){if(time(input?.referenceAt)>now)continue;const inputKey=signature(name,input);let r;if(this.seen.has(inputKey))r=this.seen.get(inputKey);else{r=record(name,input,now);if(this.seen.size>=4000)this.seen.delete(this.seen.keys().next().value);this.seen.set(inputKey,r);}if(!r)continue;const key=JSON.stringify(r);if(!this.records.has(key)){this.records.set(key,r);changed=true;}}
   // Retry a failed atomic replace even when this poll repeats the same receipt.
   if(!changed&&!(this.writable&&this.error))return;
+  this.save();
+ }
+ // Drops the records of the given windows.
+ forget(name,epochs){
+  let changed=false;for(const [key,r] of this.records)if(r.provider===name&&epochs.has(r.epoch)){this.records.delete(key);changed=true;}
+  if(changed)this.save();
+ }
+ save(){
   const rows=[...this.records.values()].sort((a,b)=>time(a.allocationAt)-time(b.allocationAt)),cutoff=(time(rows.at(-1)?.allocationAt)??0)-KEEP_MS,kept=rows.filter(r=>time(r.allocationAt)>=cutoff).slice(-MAX_ROWS);this.records=new Map(kept.map(r=>[JSON.stringify(r),r]));
   if(this.file&&this.writable)try{this.io.mkdirSync(path.dirname(this.file),{recursive:true});const temporary=this.file+'.next';this.io.writeFileSync(temporary,JSON.stringify({version:1,records:kept},null,2));this.io.renameSync(temporary,this.file);this.error=null;}catch{this.error='Daily budget retention failed; original files and in-memory baselines are kept.';}
  }

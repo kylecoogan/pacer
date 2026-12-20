@@ -64,8 +64,10 @@ function project(name,response,previous,at,file){
   const {rows,...raw}=response;
   if(!rows.some(r=>name==='Codex'?Date.parse(r.resetAt)-Date.parse(r.startAt)>=6*P.DAY:r.slot==='seven_day')) throw Error();
   if(previous.history.some(o=>Date.parse(o.observedAt)>at)) throw Error();
-  const history=[...previous.history,...rows.map(checkedRow)].slice(-5000);
-  const allocations=B.recordAllocations(history,settings,previous.allocations);
+  const all=[...previous.history,...rows.map(checkedRow)];
+  const unused=name==='Codex'?P.unusedWindows(all):new Set();
+  const history=all.filter(o=>!unused.has(P.key(o))).slice(-5000);
+  const allocations=B.recordAllocations(history,settings,previous.allocations.filter(r=>!unused.has(r.epoch)));
   const pace=rows.map(row=>{
     const samples=history.filter(o=>o.slot===row.slot&&o.limitId===row.limitId);
     const p=P.analyze(samples,at,settings);
@@ -150,7 +152,7 @@ function create({data,spawnProcess=spawn,now=Date.now,timeoutMs=60000,settleMs=1
           bytes+=Buffer.byteLength(chunk);
           if(bytes>4*1024*1024) return fail();
           session(chunk);
-        }catch{fail();}
+        }catch(e){e.clock?finish(unavailable(name,e.message)):fail();}
       });
     }catch{fail();}
     return promise;

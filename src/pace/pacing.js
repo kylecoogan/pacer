@@ -5,6 +5,7 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
   const DAY=86400000;
+  const CLOCK_SKEW=5*60000;
   const Active=typeof module==='object'&&module.exports?require('./active-time.js'):globalThis.ActiveTime;
   function timestamp(value){
     if(typeof value==='number'&&Number.isFinite(value)) return value;
@@ -75,6 +76,29 @@
     const today=Active.parts(now,activePreferences).day,todayActiveHours=Active.duration(Math.max(start,now),Math.min(reset,now+36*Active.HOUR),activePreferences,today)/Active.HOUR;
     return {state,latest,used,remaining,elapsed,elapsedNow,calendarElapsed,gap,ageMs,stale,sampleCount:samples.length,wholeRate,recentRate,rate,hourlyRate,activePreferences,totalActiveHours,elapsedActiveHours,remainingActiveHours,todayActiveHours,sustainablePerActiveHour,todayBudget:sustainablePerActiveHour===null?null:sustainablePerActiveHour*todayActiveHours,idealRemaining:(100-initial)*(1-elapsedNow),fixedHourlyTarget:totalActiveHours>0?(100-initial)/totalActiveHours:null,rateBasis:recentRate!==null?'between readings':refill?'since refill':'whole-window average',projection,projectedUsedAtReset,sustainablePerDay:sustainablePerActiveHour===null?null:sustainablePerActiveHour*activeHoursPerDay,rateRange:rates.length>1?[Math.min(...rates)*activeHoursPerDay,Math.max(...rates)*activeHoursPerDay]:null,notes};
   }
+  // Codex gives a window's reset and length, so its start is worked out. An unused window starts "now" by the
+  // provider's clock, which is ahead of a slow computer clock on every read. A difference of up to five minutes
+  // moves the window to the reading and keeps its length. A larger one would distort the pace, so it is refused.
+  function inferredWindow(resetsAt,minutes,at){
+    const length=minutes*60000,reset=resetsAt*1000,start=reset-length;
+    const refuse=text=>{throw Object.assign(new Error(text),{clock:true});};
+    if(start-at>CLOCK_SKEW) refuse('This computer\u2019s clock looks about '+Math.round((start-at)/60000)+' minutes slow. Set the time automatically, then refresh.');
+    if(at>=reset) refuse('The provider returned a window that has already ended. If this continues, this computer\u2019s clock may be fast. Set the time automatically, then refresh.');
+    const from=Math.min(start,at);
+    return {startAt:new Date(from).toISOString(),startInferred:true,resetAt:new Date(from+length).toISOString()};
+  }
+  // Until something is used, each read gives a new window, and so does one that inferredWindow moved. Returns the keys
+  // of such windows that a later one has replaced: they are not history, and leaving one is not a reset.
+  function unusedWindows(rows){
+    const latest=new Map(),used=new Set(),keys=new Map();
+    for(const row of rows){
+      const limit=JSON.stringify([row.limitId,row.slot]),at=timestamp(row.observedAt),window=key(row);
+      keys.set(window,limit);
+      if(!row.startInferred||row.usedPercent>0&&at!==timestamp(row.startAt)) used.add(window);
+      if(!(at<latest.get(limit)?.at)) latest.set(limit,{at,window});
+    }
+    return new Set([...keys].filter(([window,limit])=>!used.has(window)&&latest.get(limit).window!==window).map(([window])=>window));
+  }
   function parseImport(payload,observedAt){
     if(Array.isArray(payload)) return payload.map(validate);
     if(Array.isArray(payload?.observations)) return payload.observations.map(validate);
@@ -88,11 +112,11 @@
       for(const slot of ['primary','secondary']){
         const w=bucket?.[slot];if(w==null) continue;
         if(typeof w.windowDurationMins!=='number'||w.windowDurationMins<=0||typeof w.resetsAt!=='number'||!Number.isFinite(w.resetsAt)) throw new Error('Missing duration or reset in '+limitId+' '+slot+'.');
-        out.push(validate({limitId,slot,label:bucket.limitName||limitId,usedPercent:w.usedPercent,observedAt:new Date(at).toISOString(),startAt:new Date((w.resetsAt-w.windowDurationMins*60)*1000).toISOString(),startInferred:true,resetAt:new Date(w.resetsAt*1000).toISOString(),source:'imported app-server snapshot (user supplied)'}));
+        out.push(validate({limitId,slot,label:bucket.limitName||limitId,usedPercent:w.usedPercent,observedAt:new Date(at).toISOString(),...inferredWindow(w.resetsAt,w.windowDurationMins,at),source:'imported app-server snapshot (user supplied)'}));
       }
     }
     if(!out.length) throw new Error('No quota windows were returned; no budget is inferred.');
     return out;
   }
-  return {analyze,validate,key,parseImport,timestamp,DAY};
+  return {analyze,validate,key,unusedWindows,parseImport,timestamp,DAY};
 });

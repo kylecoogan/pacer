@@ -1,5 +1,5 @@
 'use strict';
-const fs=require('node:fs'),path=require('node:path'),Series=require('../pace/weekly-series.js');
+const fs=require('node:fs'),path=require('node:path'),Series=require('../pace/weekly-series.js'),Pacing=require('../pace/pacing.js');
 const MAX_BYTES=12*1024*1024,MAX_ROWS=25000,KEEP_MS=56*86400000;
 // Validate time before retention uses the latest sample to trim older ones.
 function retain(records,name,row,through){
@@ -72,6 +72,14 @@ class History{
   const c=Series.cycle(name,latest,{timezone:'America/Los_Angeles',startHour:8,endHour:24});
   return {limitId:latest.limitId,slot:latest.slot,startAt:latest.startAt,resetAt:latest.resetAt,numeric:false,weeklyCycle:c,weeklyAllowances:this.allowances?.forCycle(name,c)||[],weeklyAllowanceError:this.allowances?.error,weeklySamples:Series.rows(name,records,c),weeklyHistory:{retention:'Genuine source observations retained locally for up to eight weeks.',error:this.error||this.sourceError,origin:'Saved quota history; current budget unconfirmed'}};
  }
+ // Codex moves an unused week on every read. Keep only its latest position, so it adds no weeks or daily budgets.
+ dropUnused(name){
+  const unused=Pacing.unusedWindows([...this.records.values()].filter(r=>r.provider===name));
+  if(!unused.size)return false;
+  for(const [key,r] of this.records)if(r.provider===name&&unused.has(Pacing.key(r)))this.records.delete(key);
+  this.allowances?.forget(name,unused);
+  return true;
+ }
  enrich(name,raw,dashboard,snapshot=name==='Claude'?this.claudeSnapshot():null){
   const incoming=Array.isArray(raw?.observations)?raw.observations:[];
   const archive=snapshot?.rows??[],allocationArchive=snapshot?.allocations??[];
@@ -82,6 +90,7 @@ class History{
   let changed=false;for(const row of [...incoming,...archive,...baselineObservations,...dashboard.windows.flatMap(w=>w.weeklyCycle?[w.weeklyCycle.latest]:[])]){
    if(retain(this.records,name,row,receipt))changed=true;
   }
+  if(name==='Codex'&&this.dropUnused(name))changed=true;
   if(changed)this.trim();
   // An earlier atomic replace can fail while the in-memory sample survives.
   if(changed||this.retryWrite)this.save();
