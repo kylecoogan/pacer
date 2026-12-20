@@ -11,7 +11,7 @@
   if(start===null||end===null||at===null||end<=start||end-start>32*DAY||at<start||at>=end||used===null||used<0)return null;
   const fable=row.fableUsedPercent;
   const companion=name==='Claude'&&(fable===null||Number.isFinite(fable)&&fable>=0&&fable<=100)?{fableUsedPercent:fable}:{};
-  return {provider:name,...companion,limitId:String(row.limitId),slot:String(row.slot),startAt:new Date(start).toISOString(),resetAt:new Date(end).toISOString(),observedAt:new Date(at).toISOString(),usedPercent:used,startInferred:row.startInferred===true,source:sources[name]};
+  return {provider:name,...companion,limitId:String(row.limitId),slot:String(row.slot),startAt:new Date(start).toISOString(),resetAt:new Date(end).toISOString(),observedAt:new Date(at).toISOString(),usedPercent:used,startInferred:row.startInferred===true,...(time(row.reportedStartAt)===null?{}:{reportedStartAt:new Date(time(row.reportedStartAt)).toISOString()}),source:sources[name]};
  }
  const cycleKey=r=>JSON.stringify([r.provider,r.limitId,r.slot,r.startAt,r.resetAt]);
  const rowKey=r=>JSON.stringify([cycleKey(r),r.observedAt,r.usedPercent]);
