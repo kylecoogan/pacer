@@ -5,12 +5,14 @@ const Placement=require('./fullscreen-placement.cjs'),NativeBounds=require('./na
 module.exports=function createFullscreen({BrowserWindow,Menu,nativeTheme,screen,root,path,fs,data,prefs,iconPath,identity,compact,collapse,persist,send,poll,retrieveCompact,quitting}){
  const panes={},loads={};let peeking=false,active=false,moving=false,target=null,notice=null,queue=Promise.resolve(),lastState=null,generation=0;
  const stored=prefs.fullscreen&&typeof prefs.fullscreen==='object'?prefs.fullscreen:{};prefs.fullscreen={...stored,active:stored.active===true,theme:stored.theme==='dark'?'dark':'light'};
- let mode=stored.mode==='window'?'window':'fullscreen',saveTimer=null;
+ let mode=stored.mode==='window'?'window':'fullscreen',saveTimer=null,placed=null,latest=null;
  const live=name=>panes[name]&&!panes[name].isDestroyed()?panes[name]:null,showing=name=>active&&mode===name;
+ // Until it has loaded and been moved into place, a new window has a default size that must not be shown or saved.
+ const settled=()=>{const pane=live('window');return pane&&pane===placed?pane:null;};
  const pause=ms=>new Promise(r=>setTimeout(r,ms));
  function displays(){return Placement.items(screen.getAllDisplays(),screen.getPrimaryDisplay().id);}
  // The display that the dashboard is on now, or null before it has opened.
- function current(name=mode){const pane=name==='window'&&live(name);return pane?Placement.nearest(screen.getAllDisplays(),pane.getNormalBounds()):target;}
+ function current(name=mode){const pane=name==='window'&&settled();return pane?Placement.nearest(screen.getAllDisplays(),pane.getNormalBounds()):target;}
  function state(name=mode){const all=displays(),on=current(name),d=on&&all.find(d=>d.id===on.id),full=name==='fullscreen';return {active:showing(name),mode:name,peeking:full&&peeking,display:d?{id:d.id,label:on.label||'Monitor',index:all.indexOf(d)+1,count:all.length,bounds:d.bounds,scaleFactor:d.scaleFactor}:null,notice:full?notice:null,theme:prefs.fullscreen.theme};}
  // The native title bar follows Pacer's theme in window mode. Other views keep the system setting.
  function paint(){if(nativeTheme)nativeTheme.themeSource=showing('window')?prefs.fullscreen.theme:'system';}
@@ -25,19 +27,29 @@ module.exports=function createFullscreen({BrowserWindow,Menu,nativeTheme,screen,
   if(process.platform==='win32')window.setAppDetails(identity.details(process.execPath,iconPath));window.removeMenu?.();window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',(e,url)=>{if(url!==pathToFileURL(path.join(root,'fullscreen.html')).href)e.preventDefault();});window.webContents.session.setPermissionRequestHandler((_w,_p,c)=>c(false));window.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_d,c)=>c({cancel:true}));
   window.on('close',e=>{if(!quitting()){e.preventDefault();exit();}else if(windowed)remember();});
-  if(windowed)for(const event of ['move','resize','maximize','unmaximize'])window.on(event,()=>{clearTimeout(saveTimer);saveTimer=setTimeout(remember,300);});
+  if(windowed)for(const event of ['move','resize','maximize','unmaximize'])window.on(event,()=>{note();clearTimeout(saveTimer);saveTimer=setTimeout(remember,300);});
+  if(windowed)window.on('minimize',remember);
   else{window.on('leave-full-screen',()=>{setTimeout(()=>{if(showing(name)&&!moving&&!window.isDestroyed()&&!window.isFullScreen())exit();},0);});window.on('enter-full-screen',send);}
   window.webContents.on('did-finish-load',send);
-  loads[name]=window.loadFile(path.join(root,'fullscreen.html')).finally(()=>{loads[name]=null});
-  return loads[name];
+  const loading=loads[name]=window.loadFile(path.join(root,'fullscreen.html')).catch(error=>{
+   // Do not reuse a page that failed to load.
+   if(panes[name]===window)retire(name);
+   throw error;
+  }).finally(()=>{if(loads[name]===loading)loads[name]=null});
+  return loading;
+ }
+ // Note each place as it happens. A minimized window can no longer report its own.
+ function note(){
+  const pane=settled();
+  if(!pane||!showing('window')||moving||pane.isMinimized())return;
+  const maximized=pane.isMaximized();
+  latest={bounds:NativeBounds.restore(maximized?pane.getNormalBounds():pane.getBounds(),prefs.fullscreen.window?.bounds),maximized};
  }
  function remember(){
-  clearTimeout(saveTimer);
-  const pane=live('window'),old=prefs.fullscreen.window;
-  if(!pane||!showing('window')||moving||pane.isMinimized())return;
-  const maximized=pane.isMaximized(),bounds=NativeBounds.restore(maximized?pane.getNormalBounds():pane.getBounds(),old?.bounds);
-  if(old?.maximized===maximized&&JSON.stringify(old.bounds)===JSON.stringify(bounds))return;
-  prefs.fullscreen={...prefs.fullscreen,window:{bounds,maximized}};persist();
+  clearTimeout(saveTimer);note();
+  const next=latest,old=prefs.fullscreen.window;latest=null;
+  if(!next||old?.maximized===next.maximized&&JSON.stringify(old.bounds)===JSON.stringify(next.bounds))return;
+  prefs.fullscreen={...prefs.fullscreen,window:next};persist();
  }
  function moveTo(pane,bounds){
   pane.setBounds(bounds);
@@ -80,35 +92,34 @@ module.exports=function createFullscreen({BrowserWindow,Menu,nativeTheme,screen,
    window.setBounds({...target.bounds});
    send();window.showInactive();
    return true;
-  }catch(e){if(ticket===generation)unpeek();throw e}
+  }catch(e){if(ticket!==generation)return false;unpeek();throw e}
  }
  // Without a view, open the one used last.
  function enter(displayId,view=mode){unpeek();if(displayId!=null&&!screen.getAllDisplays().some(d=>String(d.id)===String(displayId)))return Promise.resolve(false);const ticket=++generation;return schedule(async()=>{
   if(ticket!==generation)return false;
   if(view==='window')return openWindow(displayId,ticket);
   remember();
-  const all=screen.getAllDisplays(),from=displayId??(showing('window')?current().id:null);
+  const all=screen.getAllDisplays(),from=displayId??(showing('window')?current()?.id:null);
   const selected=Placement.choose(all,screen.getPrimaryDisplay().id,from==null?prefs.fullscreen:{displayId:from});target=selected.display;notice=selected.notice;
   collapse(true);persist();active=true;mode='fullscreen';moving=true;compact().hide();paint();
   try{const loading=configure(mode);if(loading)await loading;if(ticket!==generation)return false;const window=live('fullscreen');if(window.isFullScreen()&&!await nativeFullscreen(false,ticket))return false;window.setBounds({...target.bounds});window.show();if(!await nativeFullscreen(true,ticket))return false;if(!window.isVisible())window.show();window.focus();retire('window');prefs.fullscreen={...prefs.fullscreen,active:true,displayId:target.id,lastBounds:{...target.bounds}};if(prefs.fullscreen.mode)prefs.fullscreen.mode=mode;persist();send();Promise.resolve(poll()).catch(()=>{});return true;}finally{moving=false;}
  });}
  async function openWindow(displayId,ticket){
-  const all=screen.getAllDisplays(),primaryId=screen.getPrimaryDisplay().id;
   remember();collapse(true);persist();
   const saved=prefs.fullscreen.window,maximized=saved?.maximized===true,on=displayId??(saved?.bounds?null:current()?.id??prefs.fullscreen.displayId);
-  const bounds=Placement.windowBounds(all,primaryId,saved?.bounds,on);
   active=true;mode='window';moving=true;compact().hide();paint();
   try{
-   const fresh=!live('window'),loading=configure('window');if(loading)await loading;if(ticket!==generation)return false;
+   const loading=configure('window');if(loading)await loading;if(ticket!==generation)return false;
    if(live('fullscreen')?.isFullScreen()&&!await nativeFullscreen(false,ticket))return false;
-   const pane=live('window');
+   // The displays may have changed during the load.
+   const bounds=Placement.windowBounds(screen.getAllDisplays(),screen.getPrimaryDisplay().id,saved?.bounds,on),pane=live('window');
    if(pane.isMinimized())pane.restore();
-   if(fresh||!NativeBounds.near(bounds,saved?.bounds)){
+   if(pane!==placed||!NativeBounds.near(bounds,saved?.bounds)){
     if(pane.isMaximized())pane.unmaximize();
     moveTo(pane,bounds);
     if(maximized)pane.maximize();
    }
-   pane.show();pane.focus();retire('fullscreen');
+   placed=pane;pane.show();pane.focus();retire('fullscreen');
    prefs.fullscreen={...prefs.fullscreen,active:true,mode,window:{bounds,maximized}};persist();send();Promise.resolve(poll()).catch(()=>{});return true;
   }finally{moving=false;}
  }
@@ -116,14 +127,14 @@ module.exports=function createFullscreen({BrowserWindow,Menu,nativeTheme,screen,
  // The shortcut closes the dashboard. A window that is minimized or behind another app comes forward first.
  function toggle(){
   if(!active)return enter().catch(()=>false);
-  const pane=mode==='window'&&live(mode);
+  const pane=mode==='window'&&settled();
   return pane&&(pane.isMinimized()||!pane.isFocused())?retrieve():exit();
  }
- function retrieve(){if(!active)return false;const window=live(mode);if(window){if(window.isMinimized())window.restore();window.show();window.moveTop();window.focus();send();}return true;}
+ function retrieve(){if(!active)return false;const window=mode==='window'?settled():live(mode);if(window){if(window.isMinimized())window.restore();window.show();window.moveTop();window.focus();send();}return true;}
  function reconcile(){if(!active){send();return Promise.resolve(false);}const ticket=generation;return schedule(async()=>{
   if(!active||ticket!==generation)return false;
   if(mode==='window'){
-   const pane=live(mode),all=screen.getAllDisplays();send();
+   const pane=settled(),all=screen.getAllDisplays();send();
    if(!pane||pane.isMinimized()||pane.isMaximized()||Placement.reachable(all,pane.getBounds()))return false;
    moveTo(pane,Placement.windowBounds(all,screen.getPrimaryDisplay().id,pane.getBounds()));remember();return true;
   }

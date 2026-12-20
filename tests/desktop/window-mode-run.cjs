@@ -3,7 +3,7 @@
 // made-up readings. It registers no shortcut, opens no port and reads no installed Pacer or account.
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawnSync}=require('node:child_process');
 const [scale='1',only='all']=process.argv.slice(2);
-if(!['1','1.25','1.5','2'].includes(scale)||!['all','modes','layout'].includes(only))throw Error('Use node window-mode-run.cjs [1|1.25|1.5|2] [all|modes|layout]');
+if(!['1','1.25','1.5','2'].includes(scale)||!['all','modes','switching','layout'].includes(only))throw Error('Use node window-mode-run.cjs [1|1.25|1.5|2] [all|modes|switching|layout]');
 const repo=path.resolve(__dirname,'../..'),out=path.join(repo,'artifacts/desktop','window-'+scale);
 fs.mkdirSync(out,{recursive:true});
 const temp=fs.realpathSync.native(os.tmpdir()),base=fs.mkdtempSync(path.join(temp,'Pacer-window-')),home=path.join(base,'home'),app=path.join(base,'install','app');
@@ -14,7 +14,7 @@ const env={...process.env,HOME:home,USERPROFILE:home,...profile,PACER_PROOF:app,
 for(const key of ['ELECTRON_RUN_AS_NODE','CLAUDE_CONFIG_DIR','CODEX_HOME'])delete env[key];
 try{
  // The second phase is a real restart of the same profile.
- for(const phase of only==='layout'?['layout']:only==='modes'?['modes','restart']:['modes','restart','layout']){
+ for(const phase of {all:['modes','restart','switching','layout'],modes:['modes','restart']}[only]||[only]){
   const done=path.join(base,phase+'.txt');
   const child=spawnSync(require('electron'),['--force-device-scale-factor='+scale,path.join(__dirname,'window-mode-electron.cjs')],{env:{...env,QA_PHASE:phase,QA_DONE:done},stdio:'inherit',timeout:300000});
   if(child.error)throw child.error;

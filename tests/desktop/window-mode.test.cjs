@@ -34,7 +34,7 @@ test('a chosen display receives the window at its current size',()=>{
  assert.ok(inside(b,second));assert.equal(b.width,900);assert.equal(b.height,600);
 });
 
-function harness({fullscreen,displays=[primary],strip=true}={}){
+function harness({fullscreen,displays=[primary],strip=true,load=async()=>{}}={}){
  const made=[],log=[];
  class Window extends EventEmitter{
   constructor(options){
@@ -46,11 +46,11 @@ function harness({fullscreen,displays=[primary],strip=true}={}){
    made.push(this);
   }
   isDestroyed(){return this.gone}destroy(){this.gone=true;this.visible=false}
-  setAppDetails(){}removeMenu(){}async loadFile(){}
+  setAppDetails(){}removeMenu(){}loadFile(){return load(this)}
   setFullScreen(v){this.full=v}isFullScreen(){return this.full}
   isVisible(){return this.visible}show(){this.visible=true}showInactive(){this.visible=true}hide(){this.visible=false;this.emit('hide')}
   maximize(){this.max=true;this.visible=true}unmaximize(){this.max=false}isMaximized(){return this.max}
-  minimize(){this.min=true}restore(){this.min=false;this.visible=true}isMinimized(){return this.min}
+  minimize(){this.min=true;this.emit('minimize')}restore(){this.min=false;this.visible=true}isMinimized(){return this.min}
   setBounds(b){this.bounds={...b}}getBounds(){return {...this.bounds}}getNormalBounds(){return {...this.bounds}}
   setAlwaysOnTop(v){this.top=v}setIgnoreMouseEvents(){}setFocusable(){}setVisibleOnAllWorkspaces(){}
   moveTop(){}focus(){this.focused=true}isFocused(){return this.focused}
@@ -153,9 +153,86 @@ test('choosing a display moves the dashboard in its current mode',async()=>{
  menu.items[1].click();await new Promise(setImmediate);
  assert.equal(h.pane.state().mode,'window');assert.ok(inside(h.pane.window.getBounds(),second));assert.equal(h.pane.state().display.id,2);
 });
-test('leaving while the window is still opening cancels it',async()=>{
- const h=harness({fullscreen:{}});const pending=h.pane.enter(null,'window');h.pane.exit();await pending;
- assert.equal(h.pane.active,false);assert.equal(h.shown().length,0);assert.equal(h.compact.visible,true);
+// The page takes a moment to load. Until then the window has Electron's default size, not the saved place.
+const place={x:60,y:50,width:760,height:560},saving=(maximized=false,bounds=place)=>({mode:'window',window:{bounds,maximized}});
+const settle=async()=>{for(let i=0;i<5;i++)await new Promise(setImmediate)};
+function slow(options){
+ const waiting=[],h=harness({...options,load:w=>new Promise((resolve,reject)=>waiting.push({w,resolve,reject}))});
+ const finish=async(how='resolve',error)=>{await settle();for(const job of waiting.splice(0))job[how](error);await settle()};
+ return Object.assign(h,{finish,loading:()=>waiting.map(job=>job.w)});
+}
+function keeps(h,maximized=false){
+ assert.deepEqual(h.prefs.fullscreen.window,{bounds:place,maximized});
+ for(const entry of h.saved)assert.deepEqual(entry.fullscreen.window,{bounds:place,maximized},'Never saved as anything else');
+}
+for(const maximized of [false,true])for(const view of ['fullscreen','strip'])
+ test('asking twice for a '+(maximized?'maximized ':'')+'window from '+view+' keeps its saved place',async()=>{
+  const h=slow({fullscreen:{...saving(maximized),mode:'fullscreen'}});
+  if(view==='fullscreen'){const opening=h.pane.enter();await h.finish();await opening}
+  const first=h.pane.enter(null,'window');await settle();
+  const second=h.pane.enter(null,'window');await h.finish();await h.finish();
+  assert.deepEqual([await first,await second],[false,true]);
+  const w=h.pane.window;assert.deepEqual(w.getBounds(),place);assert.equal(w.max,maximized);assert.equal(h.shown().length,1);keeps(h,maximized);
+ });
+test('fullscreen chosen while the window loads keeps the saved place and the display in use',async()=>{
+ const h=slow({fullscreen:{...saving(),mode:'fullscreen',displayId:2},displays:[primary,second]});
+ const opening=h.pane.enter();await h.finish();await opening;
+ h.pane.enter(null,'window');await settle();assert.equal(h.pane.state().display.id,2);
+ const back=h.pane.enter(null,'fullscreen');await h.finish();await h.finish();assert.equal(await back,true);
+ assert.equal(h.live().length,1);assert.deepEqual(h.pane.window.getBounds(),second.bounds);keeps(h);
+});
+test('fullscreen chosen while the first window loads from the strip still opens',async()=>{
+ const h=slow({fullscreen:saving()});h.pane.enter();await settle();
+ const back=h.pane.enter(null,'fullscreen');await h.finish();await h.finish();
+ assert.equal(await back,true);assert.equal(h.pane.window.full,true);keeps(h);
+});
+test('leaving while the window is still opening cancels it, and the next open uses the saved place',async()=>{
+ const h=slow({fullscreen:saving()}),pending=h.pane.enter();await settle();
+ assert.equal(h.loading().length,1);assert.notEqual(h.loading()[0].options.frame,false,'An ordinary window was opening');
+ h.pane.exit();await h.finish();assert.equal(await pending,false);
+ assert.equal(h.pane.active,false);assert.equal(h.shown().length,0);assert.equal(h.compact.visible,true);keeps(h);
+ const again=h.pane.enter();await h.finish();assert.equal(await again,true);
+ assert.equal(h.pane.state().mode,'window');assert.deepEqual(h.pane.window.getBounds(),place);keeps(h);
+});
+test('closing or quitting while the window loads keeps the saved place',async()=>{
+ for(const quit of [false,true]){
+  const h=slow({fullscreen:saving(true)});h.pane.enter().catch(()=>{});await settle();
+  if(quit)h.quit();h.loading()[0].close();await h.finish();keeps(h,true);assert.equal(h.shown().length,0);
+ }
+});
+test('the shortcut cancels a window that is still loading, and nothing shows it early',async()=>{
+ const h=slow({fullscreen:saving()});h.pane.enter();await settle();
+ h.pane.retrieve();assert.equal(h.shown().length,0);assert.equal(h.pane.active,true);
+ h.pane.toggle();await h.finish();assert.equal(h.pane.active,false);assert.equal(h.shown().length,0);keeps(h);
+});
+test('a failed load returns to the strip, keeps the place and loads a new page next time',async()=>{
+ const h=slow({fullscreen:saving(true)}),pending=h.pane.enter();pending.catch(()=>{});
+ await h.finish('reject',Error('Page did not load'));await assert.rejects(pending,/did not load/);
+ assert.equal(h.compact.visible,true);assert.equal(h.live().length,0);keeps(h,true);
+ const again=h.pane.enter();await h.finish();assert.equal(await again,true);
+ assert.equal(h.made.length,2);assert.deepEqual(h.pane.window.getBounds(),place);assert.equal(h.pane.window.max,true);keeps(h,true);
+});
+test('peek while the window loads does nothing, and opening the window ends a peek that is loading',async()=>{
+ const h=slow({fullscreen:saving()});const opening=h.pane.enter();await settle();
+ assert.equal(await h.pane.peek(),false);await h.finish();assert.equal(await opening,true);assert.equal(h.made.length,1);keeps(h);
+ h.pane.exit();const peek=h.pane.peek();await settle();const [overlay]=h.loading();
+ await h.pane.enter();assert.equal(overlay.gone,true);await h.finish('reject',Error('Destroyed'));
+ assert.equal(await peek,false,'A replaced peek is not an error');assert.deepEqual(h.pane.window.getBounds(),place);assert.equal(h.pane.window.visible,true);
+});
+test('a display that goes away while the window loads is not used',async()=>{
+ const bounds={x:-1400,y:40,width:800,height:560},h=slow({fullscreen:saving(false,bounds),displays:[primary,second]});
+ const opening=h.pane.enter();await settle();h.connect([primary]);const check=h.pane.reconcile();await h.finish();await opening;await check;
+ assert.ok(inside(h.pane.window.getBounds(),primary));
+ for(const entry of h.saved)assert.ok(entry.fullscreen.window.bounds.x===-1400||inside(entry.fullscreen.window.bounds,primary));
+});
+test('a resize just before minimizing, closing or quitting is saved',async()=>{
+ for(const maximized of [false,true])for(const how of ['minimize','close','quit','minimize and quit']){
+  const h=harness({fullscreen:saving()});await h.pane.enter();const w=h.pane.window,next={x:33,y:44,width:810,height:590};
+  w.setBounds(next);w.emit('resize');if(maximized){w.maximize();w.emit('maximize')}
+  if(how.startsWith('minimize')){w.minimize();w.max=false;w.bounds={x:-32000,y:-32000,width:160,height:28};w.emit('resize')}
+  if(how.endsWith('quit'))h.quit();if(how!=='minimize')w.close();
+  assert.deepEqual(h.saved.at(-1).fullscreen.window,{bounds:next,maximized},how);h.pane.release();
+ }
 });
 test('damaged window preferences fall back to fullscreen and a default place',async()=>{
  const h=harness({fullscreen:{mode:'popup',window:'wide'}});assert.equal(h.pane.state().mode,'fullscreen');
