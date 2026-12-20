@@ -54,7 +54,7 @@ npm run test:installer
 
 These steps use temporary installations and require no provider sign-in. The workflow has read-only repository access. It does not publish installers.
 
-Add a suite name to run one part, for example `npm run test:desktop -- orbit 1.5`. The number is the display scale.
+Add a suite name to run one part, for example `npm run test:desktop -- orbit 1.5`. The number is the display scale. The `window` suite runs only by name. It opens the built app with made-up readings in a temporary profile and needs a display of at least 1280 × 720.
 
 **Do not run `npm run test:desktop -- keys` while you work.** It sends real key presses to Windows.
 
