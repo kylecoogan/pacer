@@ -47,6 +47,7 @@ function windowsRelease() {
 }
 const tasks = {
   start, test: tests, desktop,
+  app: () => node('tests/desktop/real-app-run.cjs', ...args),
   mobile: () => node('tests/mobile/mobile-ui-run.cjs', ...args),
   strip: () => node('tests/desktop/strip-daily-run.cjs', ...args),
   installer: () => node('--test', 'tests/windows/daily-installer-package.cjs'),
