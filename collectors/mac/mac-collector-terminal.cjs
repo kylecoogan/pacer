@@ -19,7 +19,7 @@ function parseUsage(lines,now=Date.now()){
  if(!text.includes('Current week (all models)')&&!text.includes('Current session'))return null;
  if(/Refreshing[….]/.test(text))return null;
  const windows=[];for(const [label,slot,durationMs]of [['Current session','five_hour',5*3600000],['Current week (all models)','seven_day',7*86400000],['Current week (Fable)','seven_day_fable',7*86400000]]){
-  const index=lines.findIndex(line=>line.trim()===label);if(index<0)continue;const following=lines.slice(index+1),boundary=following.findIndex(line=>/^Current (?:session|week)/.test(line.trim())),values=following.slice(0,boundary<0?4:Math.min(4,boundary)),used=values.join(' ').match(/(?:^|\s)(\d+(?:\.\d+)?)%\s*(?:\d+(?:\.\d+)?%\s*)?used/),reset=values.map(line=>parseReset(line.trim(),now)).find(Boolean);if(!used||!reset)return null;windows.push({slot,usedPercent:Number(used[1]),durationMs,...reset});
+  const index=lines.findIndex(line=>(line.trim()+' ').startsWith(label+' '));if(index<0)continue;const following=lines.slice(index+1),boundary=following.findIndex(line=>/^Current (?:session|week)/.test(line.trim())),values=following.slice(0,boundary<0?4:Math.min(4,boundary)),used=values.join(' ').match(/(?:^|\s)(\d+(?:\.\d+)?)%\s*(?:\d+(?:\.\d+)?%\s*)?used/),reset=values.map(line=>parseReset(line.trim(),now)).find(Boolean);if(!used||!reset)return null;windows.push({slot,usedPercent:Number(used[1]),durationMs,...reset});
  }return windows.length?{cached:false,windows,extraUsageEnabled:/Usage credits are off/.test(text)?false:null}:null;
 }
 module.exports={Screen,parseUsage,parseReset,localInstant};
