@@ -91,6 +91,7 @@
 .grid-line{stroke:var(--line);stroke-width:1}
 .graph .actual,.graph .ideal{stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round;stroke-width:2.25px;fill:none}
 .graph .ideal{stroke-dasharray:5 5;stroke-width:1.5;opacity:.73}
+.graph .to-full{stroke:var(--ink);stroke-linecap:round;stroke-width:1.5;opacity:.38;fill:none}
 .graph .endpoint,.graph .dot,.graph .actual-bar{fill:var(--ink)}
 .graph .endpoint{stroke:var(--card);stroke-width:1.8px}
 .graph .budget-bar{stroke:var(--ink);fill:color-mix(in srgb,var(--ink) 9%,transparent);stroke-width:1.2px}
@@ -234,7 +235,7 @@
 }
 @media(forced-colors:active){
  .shell .arc,.graph .actual{stroke:Highlight}
- .shell .track,.graph .ideal{stroke:GrayText}
+ .shell .track,.graph .ideal,.graph .to-full{stroke:GrayText}
  .plan-track i,.legend i,.graph .actual-bar{forced-color-adjust:none;background:Highlight;fill:Highlight}
 }
 

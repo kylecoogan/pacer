@@ -2,7 +2,7 @@ import React,{useRef,useState,useLayoutEffect} from 'react';
 import {labels,mode as guideMode} from '../pace-guide.cjs';
 import {ChartNoAxesCombined,SlidersHorizontal} from 'lucide-react';
 import {Segments} from '../shared/shared.jsx';
-import {stamp,percent} from '../orbit-model.cjs';
+import {stamp,percent,pathToFull} from '../orbit-model.cjs';
 
 function useSize(){
  const box=useRef(null);
@@ -36,11 +36,12 @@ function averageStep(points,total){
  return out;
 }
 function WeeklyLines({graphs,x,y,width,focus,showPlan}){
- return graphs.map(g=><g data-brand={g.name} key={g.name} opacity={focus&&focus!==g.name?.toLowerCase()?0.22:1} data-source={g.name}>
+ return graphs.map(g=>{const full=pathToFull(g);return <g data-brand={g.name} key={g.name} opacity={focus&&focus!==g.name?.toLowerCase()?0.22:1} data-source={g.name}>
  {showPlan&&g.plan.length>1&&<polyline points={g.plan.map(p=>[x(p.x),y(p.amount)].join(',')).join(' ')} className="ideal"/>}
  {g.segments.map((seg,i)=>seg.length===1?<circle key={i} className="dot" cx={x(seg[0].x)} cy={y(seg[0].amount)} r={2.25}/>:<polyline key={i} className="actual" points={averageStep(seg,width).map(p=>[x(p.x),y(p.amount)].join(',')).join(' ')}/>)}
+ {full&&<polyline points={full.map(p=>[x(p.x),y(p.amount)].join(',')).join(' ')} className="to-full"/>}
  {g.latest&&<circle className="endpoint" cx={x(g.latest.x)} cy={y(g.latest.amount)} r={4.5}/>}
- </g>);
+ </g>});
 }
 function DayBars({graphs,x,y,keys,width}){
  const group=width/keys.length,step=Math.min(29,(group*.8)/graphs.length),bar=step*.81;
@@ -115,7 +116,7 @@ export function HistoryChart({accounts,zone,settings,schedule,fixedMode,emphasiz
  const previous=selected.filter(a=>a.ended||!a.current&&a.graph.segments.length);
  const description=!graphs.some(g=>g.segments.length)?'Your provider’s readings will appear here.':previous.length?previous.map(a=>a.name).join(', ')+': saved history only':
   daily?'Filled bars show usage. Outlines show the budget.':
-  graphs.some(g=>g.refill&&g.plan.length)?'Claude’s dashed guide restarts at the refill.':'Solid lines show usage. The dashed line is your pace guide.';
+  graphs.some(g=>g.refill&&g.plan.length)?'Claude’s dashed guide restarts at the refill.':'Solid lines show usage. The dashed line is your pace guide.'+(graphs.some(pathToFull)?' The faint line reaches 100% at the reset.':'');
  return <section className="chart-box" aria-label="Usage history">
   <div className="line chart-header"><Heading>{daily?'Daily usage':'Weekly pace'}</Heading>
    {settings&&<button className="guide-action" id="edit-budget" type="button" onClick={()=>settings('pace')} title="Change the pace line for all providers"><SlidersHorizontal/>{labels[guideMode(schedule)]}</button>}

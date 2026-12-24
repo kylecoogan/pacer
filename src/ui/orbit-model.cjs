@@ -91,4 +91,8 @@ function graphRows(account,now){
   delta:finite(series.delta),conflicts:series.conflicts,decreases:series.decreases,
   start:series.start,end:series.end,latest:series.latest&&!series.latestConflict?point(series.latest):null};
 }
-module.exports={view,percent,duration,stamp,nextResets,graphRows,refillNote};
+// The even pace from the last reading that would use exactly 100% at the reset.
+function pathToFull({latest,ended}){
+ return latest&&!ended&&latest.x<1&&latest.amount<100?[latest,{x:1,amount:100}]:null;
+}
+module.exports={pathToFull,view,percent,duration,stamp,nextResets,graphRows,refillNote};

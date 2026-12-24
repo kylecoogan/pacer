@@ -245,7 +245,7 @@ function Companion(){
  const now=session.computerNow??Date.now(),providers=saved?.providers||[];
  const zone=providers.find(p=>p.chart?.cycle?.preferences?.timezone)?.chart.cycle.preferences.timezone;
  const charts=useMemo(()=>providers.map(series),[saved]);
- const accounts=providers.map((p,i)=>({...account(p,now,offline),graph:charts[i]}));
+ const accounts=providers.map((p,i)=>{const a=account(p,now,offline);return {...a,graph:{...charts[i],ended:a.ended}}});
  const detail=accounts.flatMap(a=>a.limits).find(r=>r.name===popup?.name&&r.kind===popup?.kind);
  const unsaved=parked==='changed';
  const close=()=>{
