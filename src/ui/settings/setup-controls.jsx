@@ -14,10 +14,11 @@ const detectLabel=(name,status)=>{
   signin:name==='Gemini'?'Sign in to Antigravity with Google.':name==='Claude'?'Open Claude Code and run /login.':'Sign in to Codex CLI and try again.',
   paused:'Resume collection in the tray and retry.',stale:'Last reading is out of date. Refresh to confirm.',
   waiting:name==='Gemini'?'No weekly limit reported. Check your Google sign-in.':'Waiting for usage. Check your '+tool+' sign-in.',
-  login:'Finish signing in with Google, then check again.',failed:'Connection check failed. Try again.'
+  setup:'Finish setup in Claude Code, then check again.',
+  login:name==='Claude'?'Answer Claude Code in Terminal, then check again.':'Finish signing in with Google, then check again.',failed:'Connection check failed. Try again.'
  })[status]||'No current reading. Try again.';
 };
-function ProviderRow({name,selected,choose,state,detect,help,login,preview,phone}){
+function ProviderRow({name,selected,choose,state,detect,help,login,preview,phone,mac}){
  const verified=state==='connected';
  const busy=state==='checking'||state==='connecting';
  const missing=state==='unavailable',newConnection=['missing','detected'].includes(state);
@@ -28,19 +29,20 @@ function ProviderRow({name,selected,choose,state,detect,help,login,preview,phone
   <span role="status" id={name+'-status'} className="provider-status" data-state={state}>{icon}{preview?(verified?'Connected in preview':busy?'Checking…':'Try a connection'):detectLabel(name,state)}</span>
   <div className="connect-actions">
    {!phone&&!preview&&!verified&&!busy&&<button type="button" className="learn" onClick={()=>help(name)} aria-label={'Setup guide for '+name}>{missing?'Install guide':'Guide'}<ExternalLink/></button>}
-   {!phone&&state==='signin'&&name==='Gemini'&&<button type="button" id="gemini-login" className="google secondary" onClick={login}>Sign in with Google</button>}
+   {!phone&&state==='signin'&&name==='Gemini'&&<button type="button" id="gemini-login" className="google secondary" onClick={()=>login(name)}>Sign in with Google</button>}
+   {mac&&!phone&&!preview&&name==='Claude'&&['signin','setup'].includes(state)&&<button type="button" id="claude-login" className="secondary" onClick={()=>login(name)}>Open Claude Code</button>}
    {!verified&&<button type="button" className="secondary link-action" id={name+'-check'} disabled={busy} onClick={()=>detect(name,true)}
     aria-label={checkLabel+' '+name}>{checkLabel}</button>}
   </div>
  </div>;
 }
-export function Providers({providers,choose,states,detect,help,login,preview,phone=false,guided=false}){
+export function Providers({providers,choose,states,detect,help,login,preview,mac=false,phone=false,guided=false}){
  return <section aria-labelledby={guided?"question":"providers-heading"} id="providers">
   {!guided&&<><div className="line"><h2 id="providers-heading">Which providers do you use?</h2>
    <span className="muted">{providers.length} selected</span></div>
   <p className="intro">{phone?'Choose what appears on both screens. Install tools or finish signing in on your computer.':'You can use one or more. Pacer reads usage locally using your existing sign-ins.'}</p></>}
   <div className="connection-list">
-   {names.map(name=><ProviderRow key={name} name={name} selected={providers.includes(name)} state={states[name]} {...{choose,detect,help,login,preview,phone}}/>)}
+   {names.map(name=><ProviderRow key={name} name={name} selected={providers.includes(name)} state={states[name]} {...{choose,detect,help,login,preview,phone,mac}}/>)}
   </div>
  </section>;
 }

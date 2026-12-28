@@ -32,6 +32,7 @@ function classify(name,raw){
  if(raw.paused)return 'paused';
  if(raw.reader?.state==='missing-runtime'||/executable not found/i.test(String(raw.error||'')))return 'unavailable';
  if(raw.actionRequired==='sign-in'||raw.reader?.actionRequired==='sign-in'||raw.access?.actionRequired==='sign-in'||/not logged in|sign.in required|unauthorized|login required/i.test(String(raw.error||'')))return 'signin';
+ if(name==='Claude'&&(raw.reader?.actionRequired==='setup'||raw.access?.actionRequired==='setup'))return 'setup';
  try{
   const {model}=new (require('../providers/provider-readings.cjs').Store)().update(name,raw);
   const age=Date.now()-Date.parse(model.collection.sourceObservedAt);

@@ -9,6 +9,7 @@
     "start": "node tools/run.cjs start",
     "test": "node tools/run.cjs test",
     "test:desktop": "node tools/run.cjs desktop",
+    "test:app": "node tools/run.cjs app",
     "test:mobile": "node tools/run.cjs mobile",
     "test:strip": "node tools/run.cjs strip",
     "test:installer": "node tools/run.cjs installer",

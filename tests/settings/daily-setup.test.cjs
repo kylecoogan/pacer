@@ -6,6 +6,7 @@ test('Pacer distinguishes a missing CLI from signing in and collecting usage',()
  assert.equal(Setup.classify('Claude',{reader:{state:'starting',sessionRunning:true}}),'waiting');
  assert.equal(Setup.classify('Codex',{error:'Codex executable not found'}),'unavailable');
  assert.equal(Setup.classify('Claude',{access:{actionRequired:'sign-in'}}),'signin');
+ assert.equal(Setup.classify('Claude',{reader:{state:'user-action',actionRequired:'setup'}}),'setup');
 });
 test('first launch detects optional tools without running them or relying on account data',async()=>{
  for(const name of Setup.names){

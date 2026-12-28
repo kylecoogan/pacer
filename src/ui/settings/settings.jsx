@@ -88,9 +88,9 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
  }
  useEffect(()=>{names.forEach(n=>detect(n))},[]);
  const help=n=>call('help',n).catch(()=>setProblem('Could not open the setup guide. Try again.'));
- async function login(){
-  choose('Gemini',true);mark('Gemini','connecting');
-  try{mark('Gemini',await call('login','Gemini')?'login':'unavailable')}catch{mark('Gemini','failed')}
+ async function login(name){
+  choose(name,true);mark(name,'connecting');
+  try{mark(name,await call('login',name)?'login':'unavailable')}catch{mark(name,'failed')}
  }
  const issues={
   providers:!providers.length?'Select at least one provider.':'',
@@ -142,7 +142,7 @@ export function Settings({initial,call,embedded=false,preview=false,phone=false,
     <div className="setup-heading"><h1 tabIndex={-1}>Usage &amp; pace</h1>
      <p>Connect your providers and choose how to compare usage across the week.</p>
     </div>
-    <Providers {...{providers,choose,states,detect,help,login,preview,phone}}/>
+    <Providers {...{providers,choose,states,detect,help,login,preview,phone}} mac={initial.platform==='darwin'}/>
     {initial.platform==='win32'&&providers.includes('Claude')&&Date.now()<Date.parse('2027-01-09T07:59:00Z')&&<p className="intro duet-hint"><b>Duet credit</b> · Open Claude Desktop → Settings → Usage on this computer. Pacer reads the Duet amount and reset automatically if your account has the offer.</p>}
     <PaceSettings {...{guide,schedule,chooseGuide,customizeGuide}}/>
     {guide==='custom'?<>
